@@ -10,6 +10,8 @@ import numpy as np
 from numpy.typing import NDArray
 from ssms.config import ModelConfigBuilder
 
+from . import theme
+
 
 @dataclass
 class ModelSpec:
@@ -63,6 +65,11 @@ class PlotConfig:
         Number of panel columns.
     alpha
         Opacity of the KDE lines.
+    lan_color
+        Color of the network likelihood; the HSSM theme's predicted color by
+        default.
+    kde_color
+        Color of the KDE lines; the HSSM theme's observed color by default.
     save
         Write the figure to ``save_dir``.
     show
@@ -102,7 +109,9 @@ class PlotConfig:
     font_scale: float = 1.5
     figsize: tuple[float, float] = (10, 10)
     cols: int = 3
-    alpha: float = 0.1
+    alpha: float = theme.KDE_ALPHA
+    lan_color: str = theme.LAN_COLOR
+    kde_color: str = theme.KDE_COLOR
     save: bool = False
     show: bool = True
     save_dir: str = "figures/"

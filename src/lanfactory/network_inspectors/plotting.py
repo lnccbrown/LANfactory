@@ -14,6 +14,7 @@ from matplotlib.font_manager import FontProperties
 from matplotlib.text import Text
 from numpy.typing import NDArray
 
+from . import theme
 from .config import ModelSpec, PlotConfig
 
 if TYPE_CHECKING:
@@ -64,6 +65,7 @@ def plot_kde_vs_lan(
     with (
         sns.axes_style("white"),
         sns.plotting_context("notebook", font_scale=cfg.font_scale),
+        plt.rc_context(theme.MPL_RC),
     ):
         fig, ax = plt.subplots(
             rows,
@@ -95,7 +97,8 @@ def plot_kde_vs_lan(
                     sns.lineplot(
                         x=grid[:, 0] * grid[:, 1],
                         y=kde_like,
-                        color="black",
+                        color=cfg.kde_color,
+                        linewidth=theme.KDE_LINE_WIDTH,
                         alpha=cfg.alpha,
                         label=label,
                         ax=ax[row_tmp, col_tmp],
@@ -107,7 +110,8 @@ def plot_kde_vs_lan(
                         sns.lineplot(
                             x=grid[per_choice * k : per_choice * (k + 1), 0],
                             y=kde_like[per_choice * k : per_choice * (k + 1)],
-                            color="black",
+                            color=cfg.kde_color,
+                            linewidth=theme.KDE_LINE_WIDTH,
                             alpha=cfg.alpha,
                             label=label,
                             ax=ax[row_tmp, col_tmp],
@@ -118,7 +122,7 @@ def plot_kde_vs_lan(
                 sns.lineplot(
                     x=grid[:, 0] * grid[:, 1],
                     y=lan_like,
-                    color="green",
+                    color=cfg.lan_color,
                     label="MLP",
                     alpha=1,
                     ax=ax[row_tmp, col_tmp],
@@ -133,7 +137,7 @@ def plot_kde_vs_lan(
                     sns.lineplot(
                         x=grid[per_choice * k : per_choice * (k + 1), 0],
                         y=lan_like[per_choice * k : per_choice * (k + 1)],
-                        color="green",
+                        color=cfg.lan_color,
                         label=label,
                         alpha=1,
                         ax=ax[row_tmp, col_tmp],
@@ -150,7 +154,10 @@ def plot_kde_vs_lan(
                 ax[row_tmp, col_tmp].legend().set_visible(False)
 
             if row_tmp == rows - 1:
-                ax[row_tmp, col_tmp].set_xlabel("rt", fontsize=cfg.xlabel_fontsize)
+                ax[row_tmp, col_tmp].set_xlabel(
+                    "rt (sign = choice)" if spec.n_choices == 2 else "rt",
+                    fontsize=cfg.xlabel_fontsize,
+                )
             else:
                 ax[row_tmp, col_tmp].tick_params(color="white")
 
@@ -215,19 +222,26 @@ def plot_manifold(
                 x=surface.columns.to_numpy(dtype=float),
                 y=surface.index.to_numpy(dtype=float),
                 z=surface.to_numpy(dtype=float),
-                colorscale="RdBu",
+                colorscale=theme.MANIFOLD_COLORSCALE,
                 colorbar={"title": "Likelihood"},
             )
         ]
     )
+    axis = {"gridcolor": theme.RULE, "backgroundcolor": theme.PAPER}
     fig.update_layout(
+        template="plotly_white",
+        font=theme.PLOTLY_FONT,
+        paper_bgcolor=theme.PAPER,
         title=spec.name.upper().replace("_", "-") + " - MLP: Manifold",
         width=int(900 * cfg.fig_scale),
         height=int(620 * cfg.fig_scale),
         scene={
-            "xaxis_title": "Signed RT",
-            "yaxis_title": vary_name.upper().replace("_", "-"),
-            "zaxis_title": "Likelihood",
+            "xaxis": axis | {"title": "RT (sign = choice)"},
+            "yaxis": axis | {"title": vary_name.upper().replace("_", "-")},
+            "zaxis": axis | {"title": "Likelihood"},
+            # Plotly's default eye (1.25 on each axis) crops the near corner,
+            # cutting off the RT axis title.
+            "camera": {"eye": {"x": 1.6, "y": 1.6, "z": 1.6}},
         },
     )
 

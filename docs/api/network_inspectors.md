@@ -5,6 +5,13 @@ likelihood with simulation-based KDE estimates, and plots likelihood manifolds.
 The configuration dataclasses keep model metadata, evaluation grids, and plot
 defaults explicit.
 
+Both plots use the HSSM design-system theme: white background, IBM Plex Sans
+when it is installed, the network likelihood in the theme's predicted color
+(`#ae043e`) over the simulated KDEs in its observed color (`#1799d1`), and the
+wave palette for the manifold surface. `PlotConfig(lan_color=..., kde_color=...)`
+changes the line colors. The theme applies only inside the plotting call, so it
+does not change the style of your other figures.
+
 ::: lanfactory.network_inspectors.get_torch_mlp
 
 ::: lanfactory.network_inspectors.kde_vs_lan_likelihoods

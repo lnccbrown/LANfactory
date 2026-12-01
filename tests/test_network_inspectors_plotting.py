@@ -11,6 +11,7 @@ import pytest
 import seaborn as sns
 from matplotlib.figure import Figure
 
+from lanfactory.network_inspectors import theme
 from lanfactory.network_inspectors.config import ModelSpec, PlotConfig
 from lanfactory.network_inspectors.plotting import plot_kde_vs_lan, plot_manifold
 
@@ -214,6 +215,80 @@ def test_kde_vs_lan_returned_figure_renders_like_the_saved_file(tmp_path, layout
         plt.imread(tmp_path / "saved_by_caller.png"),
         plt.imread(tmp_path / "kde_vs_mlp_plot.png"),
     )
+
+
+def _line_colors(ax):
+    return {mpl.colors.to_hex(line.get_color()) for line in ax.get_lines()}
+
+
+@pytest.mark.parametrize("choices", [(-1, 1), (0, 1, 2)])
+def test_kde_vs_lan_draws_in_the_hssm_theme(choices):
+    """Network in the predicted color over KDEs in the observed color, on white."""
+    grid, results, spec = _kde_vs_lan_inputs(choices)
+
+    fig = plot_kde_vs_lan(grid, results, spec, PlotConfig(show=False))
+
+    first = fig.axes[0]
+    lines = first.get_lines()
+    lan_lines = [line for line in lines if line.get_alpha() == 1]
+    kde_lines = [line for line in lines if line.get_alpha() != 1]
+    assert {mpl.colors.to_hex(line.get_color()) for line in lan_lines} == {
+        theme.LAN_COLOR
+    }
+    assert {mpl.colors.to_hex(line.get_color()) for line in kde_lines} == {
+        theme.KDE_COLOR
+    }
+    # The network is drawn last, on top of the KDEs.
+    assert lines[-1] in lan_lines
+    assert mpl.colors.to_hex(fig.get_facecolor()) == theme.PAPER
+    assert mpl.colors.to_hex(first.get_facecolor()) == theme.PAPER
+    assert mpl.colors.to_hex(first.title.get_color()) == theme.INK
+    assert not first.spines["top"].get_visible()
+    assert not first.spines["right"].get_visible()
+
+
+def test_kde_vs_lan_colors_come_from_the_config():
+    grid, results, spec = _kde_vs_lan_inputs()
+    cfg = PlotConfig(show=False, lan_color="#000000", kde_color="#00ff00")
+
+    fig = plot_kde_vs_lan(grid, results, spec, cfg)
+
+    assert _line_colors(fig.axes[0]) == {"#000000", "#00ff00"}
+
+
+def test_kde_vs_lan_two_choice_axis_says_the_sign_is_the_choice():
+    grid, results, spec = _kde_vs_lan_inputs(n_panels=1)
+    fig = plot_kde_vs_lan(grid, results, spec, PlotConfig(show=False, cols=1))
+    assert fig.axes[0].get_xlabel() == "rt (sign = choice)"
+
+    grid, results, spec = _kde_vs_lan_inputs((0, 1, 2), n_panels=1)
+    fig = plot_kde_vs_lan(grid, results, spec, PlotConfig(show=False, cols=1))
+    assert fig.axes[0].get_xlabel() == "rt"
+
+
+def test_plot_manifold_draws_in_the_hssm_theme():
+    manifold = pd.DataFrame(
+        {
+            "rt": [1.0, 2.0, 1.0, 2.0],
+            "choice": [-1, -1, 1, 1],
+            "vary": [0.1, 0.1, 0.1, 0.1],
+            "likelihood": [0.1, 0.2, 0.3, 0.4],
+        }
+    )
+    spec = ModelSpec(name="ddm", params=["v"], choices=[-1, 1])
+
+    fig = plot_manifold(manifold, spec, "v", PlotConfig(show=False))
+
+    colorscale = [list(stop) for stop in fig.data[0].colorscale]
+    assert colorscale == theme.MANIFOLD_COLORSCALE
+    assert colorscale[0] == [0.0, theme.WAVE[0]]
+    assert colorscale[-1] == [1.0, theme.WAVE[-1]]
+    assert fig.layout.font.family.startswith(theme.FONT_FAMILY)
+    assert fig.layout.font.color == theme.INK
+    assert fig.layout.paper_bgcolor == theme.PAPER
+    assert fig.layout.scene.xaxis.title.text == "RT (sign = choice)"
+    assert fig.layout.scene.yaxis.title.text == "V"
+    assert fig.layout.scene.zaxis.gridcolor == theme.RULE
 
 
 def test_plot_manifold_returns_interactive_plotly_figure(tmp_path):
