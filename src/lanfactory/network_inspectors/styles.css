@@ -11,11 +11,33 @@
 
 :root {
     --hssm-text-heading: light-dark(#3538a1, #e8edf8); /* text-heading */
+    --hssm-text-emphasis: light-dark(#480080, #818cf8); /* text-emphasis */
     --hssm-accent: light-dark(#db0850, #ff5f7c);       /* accent: interaction only */
     --hssm-rule: light-dark(#dcdff2, #344159);         /* rule */
+    --hssm-wash: light-dark(#f2f3fb, #0e1629);         /* wash */
+    --hssm-ink: light-dark(#20303a, #e8edf8);          /* ink */
+    --hssm-muted: light-dark(#5b6b75, #b6c4d9);        /* muted */
     --hssm-primary: light-dark(#3538a1, #00d8cf);      /* primary: indigo / teal */
     --hssm-primary-hover: light-dark(#402392, #00e6c3); /* primary-hover */
     --hssm-on-primary: light-dark(#ffffff, #080d1a);   /* on-primary */
+
+    /* Theme-invariant identity and meaning colors. */
+    --hssm-indigo: #3538a1;          /* docs-primary: the header in both themes */
+    --hssm-paper: #ffffff;
+    --hssm-status-warning: #f09c17;
+    --hssm-status-error: #b00d10;
+    --hssm-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo,
+        Consolas, monospace;
+    /* The one decorative gradient, used only as a 2px rule. */
+    --hssm-brand-gradient: linear-gradient(
+        to right,
+        #480080,
+        #3538a1,
+        #006bc1,
+        #00aad8,
+        #00d8cf,
+        #3bf3b4
+    );
 }
 
 h1,
@@ -23,6 +45,187 @@ h2,
 h3 {
     color: var(--hssm-text-heading) !important;
 }
+
+/* docs-h2 scale for the tab section titles (st.subheader renders h3). */
+[data-testid="stMain"] h3 {
+    font-size: 1.5rem !important;
+    font-weight: 700 !important;
+    line-height: 1.4 !important;
+}
+
+/*
+ * Page frame. Streamlit's toolbar is a transparent 60px strip; start the
+ * content just below it so the header band sits at the top of the page.
+ */
+[data-testid="stMainBlockContainer"] {
+    padding-top: 4rem !important;
+    padding-bottom: 0 !important;
+}
+
+/*
+ * Header band, as on the docs sites: indigo (docs-primary) in both themes,
+ * the white nav logo, and the 2px brand-gradient rule along its bottom edge.
+ */
+.hssm-header {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 24px;
+    padding: 12px 24px 14px;
+    background: var(--hssm-indigo);
+    border-radius: 8px;
+    overflow: hidden;
+    color: var(--hssm-paper);
+}
+
+.hssm-header::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--hssm-brand-gradient);
+    pointer-events: none;
+}
+
+.hssm-header__home {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    color: var(--hssm-paper) !important;
+    text-decoration: none !important;
+}
+
+.hssm-header__logo {
+    height: 40px;
+    width: auto;
+}
+
+.hssm-header__name {
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+
+.hssm-header .hssm-header__title {
+    margin: 0;
+    padding: 0 0 0 24px;
+    border-left: 1px solid color-mix(in srgb, var(--hssm-paper) 40%, transparent);
+    color: color-mix(in srgb, var(--hssm-paper) 85%, transparent) !important;
+    font-size: 1.25rem !important;
+    font-weight: 500 !important;
+    line-height: 1.3 !important;
+}
+
+/* Below bp-sm the title wraps under the logo, so it loses the divider. */
+@media (max-width: 640px) {
+    .hssm-header .hssm-header__title {
+        padding-left: 0;
+        border-left: none;
+    }
+}
+
+/* Focus on the indigo band: a white ring, as in the docs header. */
+.hssm-header a:focus-visible {
+    outline: 3px solid var(--hssm-paper) !important;
+    outline-offset: 4px !important;
+}
+
+/* web-eyebrow: mono, uppercase, tracked, above a section title. */
+.hssm-eyebrow {
+    margin: 0 0 -0.5rem;
+    font-family: var(--hssm-font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--hssm-text-emphasis);
+}
+
+/* Captions and helper text are secondary: muted at web-small. */
+[data-testid="stCaptionContainer"] {
+    color: var(--hssm-muted) !important;
+    font-size: 0.875rem !important;
+}
+
+/*
+ * Alerts. Informational notes are a wash panel with a rule hairline; warnings
+ * and errors add a 4px bar in their status color (their text carries the word).
+ */
+[data-testid="stAlertContainer"] {
+    background-color: var(--hssm-wash) !important;
+    border: 1px solid var(--hssm-rule) !important;
+    border-radius: 8px !important;
+    color: var(--hssm-ink) !important;
+}
+
+[data-testid="stAlertContainer"] [data-testid="stMarkdownContainer"],
+[data-testid="stAlertContainer"] [data-testid="stMarkdownContainer"] p {
+    color: var(--hssm-ink) !important;
+}
+
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) {
+    border-left: 4px solid var(--hssm-status-warning) !important;
+}
+
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) {
+    border-left: 4px solid var(--hssm-status-error) !important;
+}
+
+/* Panels: wash fill and a rule hairline, no shadow. */
+[data-testid="stExpander"] details {
+    background-color: var(--hssm-wash);
+    border: 1px solid var(--hssm-rule) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+}
+
+/*
+ * Ecosystem footer strip, as on the docs sites: navy in both themes, a mono
+ * uppercase label, and each package link in its eco-* identity tint.
+ */
+.hssm-ecosystem-links {
+    margin-top: 48px;
+    background: #080d1a; /* dark surface */
+    border-top: 1px solid #344159; /* dark rule */
+    border-radius: 8px 8px 0 0;
+    color: #e8edf8; /* dark ink */
+}
+
+.hssm-ecosystem-links__inner {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    align-items: baseline;
+    padding: 12px 24px;
+    font-size: 0.875rem;
+}
+
+.hssm-ecosystem-links__inner strong {
+    font-family: var(--hssm-font-mono);
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #818cf8; /* dark text-emphasis */
+}
+
+.hssm-ecosystem-links__inner a {
+    color: var(--pkg, #b6c4d9) !important; /* dark muted */
+    text-decoration: none;
+}
+
+.hssm-ecosystem-links__inner a:hover,
+.hssm-ecosystem-links__inner a:focus-visible {
+    color: #ff5f7c !important; /* dark accent */
+    text-decoration: underline;
+}
+
+/* Package identity tints (dark-theme eco-* tokens). */
+.hssm-eco--hssm { --pkg: #00d8cf; }
+.hssm-eco--simulators { --pkg: #00aad8; }
+.hssm-eco--lanfactory { --pkg: #00b9d8; }
+.hssm-eco--pipeline { --pkg: #00c8d5; }
+.hssm-eco--infra { --pkg: #818cf8; }
 
 /*
  * Tab selector: large bold labels; the active tab is drawn in the primary

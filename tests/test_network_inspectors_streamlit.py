@@ -195,8 +195,8 @@ def test_app_scans_base_directory_once_per_rerun(tmp_path, monkeypatch):
     assert not app.exception
     assert not app.error, [error.value for error in app.error]
     assert [subheader.value for subheader in app.subheader] == [
-        "KDE vs LAN Likelihoods",
-        "LAN Manifold",
+        "KDE vs LAN likelihoods",
+        "LAN manifold",
     ]
     assert len(walks) == 1
 

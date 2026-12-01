@@ -27,6 +27,11 @@ from lanfactory.network_inspectors.api import (
     compute_kde_vs_lan_likelihoods,
     compute_lan_manifold,
 )
+from lanfactory.network_inspectors.chrome import (
+    eyebrow_html,
+    footer_html,
+    header_html,
+)
 from lanfactory.network_inspectors.config import (
     GridSpec,
     ModelSpec,
@@ -54,18 +59,17 @@ from lanfactory.network_inspectors.plotting import (
 )
 
 
+def _package_file(name: str) -> bytes:
+    """Read a file shipped with this package, falling back to the source tree."""
+    try:
+        return files("lanfactory.network_inspectors").joinpath(name).read_bytes()
+    except (FileNotFoundError, ModuleNotFoundError, OSError):
+        return Path(__file__).resolve().parent.joinpath(name).read_bytes()
+
+
 def _load_stylesheet() -> str:
     """Load Streamlit CSS from package data with local-file fallback."""
-    try:
-        return (
-            files("lanfactory.network_inspectors")
-            .joinpath("styles.css")
-            .read_text(encoding="utf-8")
-        )
-    except (FileNotFoundError, ModuleNotFoundError, OSError):
-        return (
-            Path(__file__).resolve().with_name("styles.css").read_text(encoding="utf-8")
-        )
+    return _package_file("styles.css").decode("utf-8")
 
 
 # Artifact paths and modification times: identifies one version of a run.
@@ -194,7 +198,8 @@ def _default_base_dir() -> str:
 
 
 def _kde_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> None:
-    st.subheader("KDE vs LAN Likelihoods")
+    st.markdown(eyebrow_html("Compare"), unsafe_allow_html=True)
+    st.subheader("KDE vs LAN likelihoods")
     seed = st.number_input(**ui.SEED.kwargs())
     parameter_col, samples_col, reps_col = st.columns(3)
     n_parameter_sets = parameter_col.slider(**ui.PARAMETER_SETS.kwargs())
@@ -202,7 +207,7 @@ def _kde_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> None:
     n_reps = reps_col.slider(**ui.KDE_REPETITIONS.kwargs())
 
     grid_col, plot_col = st.columns(2)
-    with grid_col, grid_col.expander("KDE Grid", expanded=True):
+    with grid_col, grid_col.expander("KDE grid", expanded=True):
         n_points_2c = st.slider(**ui.KDE_GRID_POINTS.kwargs())
         rt_step_2c = st.number_input(**ui.KDE_GRID_STEP.kwargs())
 
@@ -280,10 +285,6 @@ def _kde_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> None:
             n_rows * ui.KDE_PANEL_ROW_HEIGHT_IN + ui.KDE_TITLE_HEIGHT_IN,
         ),
     )
-    st.caption(
-        "KDE vs LAN chart. X-axis is signed reaction time and y-axis is "
-        "likelihood. Blue curves are KDE estimates and the red curve is the LAN output."
-    )
     # Rendering reads pyplot's global state too, so it stays under the lock.
     with PYPLOT_LOCK:
         fig = build_kde_vs_lan_figure(comparison, plot_cfg)
@@ -291,13 +292,18 @@ def _kde_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> None:
             st.pyplot(fig, clear_figure=True, width=ui.KDE_FIGURE_DISPLAY_WIDTH_PX)
         finally:
             plt.close(fig)
+    st.caption(
+        "KDE vs LAN chart. X-axis is signed reaction time and y-axis is "
+        "likelihood. Blue curves are KDE estimates and the red curve is the LAN output."
+    )
 
 
 def _manifold_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> None:
-    st.subheader("LAN Manifold")
+    st.markdown(eyebrow_html("Explore"), unsafe_allow_html=True)
+    st.subheader("LAN manifold")
     params = list(bounds.config["params"])
 
-    with st.expander("Manifold Grid", expanded=True):
+    with st.expander("Manifold grid", expanded=True):
         n_rt_steps = st.slider(**ui.MANIFOLD_RT_STEPS.kwargs())
         max_rt = st.slider(**ui.MANIFOLD_MAX_RT.kwargs())
 
@@ -388,11 +394,11 @@ def _manifold_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> No
         st.info(_STALE_RESULT_NOTE)
     computation = result["computation"]
     fig = build_manifold_figure(computation, plot_cfg)
+    st.plotly_chart(fig, width="stretch")
     st.caption(
         "3D manifold chart. X-axis is signed reaction time, y-axis is the swept "
         "parameter value, and z-axis is likelihood."
     )
-    st.plotly_chart(fig, width="stretch")
     st.caption("Computed manifold table")
     st.dataframe(computation.manifold, width="content")
 
@@ -400,24 +406,24 @@ def _manifold_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> No
 def run() -> None:
     """Render the Streamlit app."""
     st.set_page_config(
-        page_title="LANfactory Network Inspectors",
-        page_icon="LAN",
+        page_title="Network inspectors · LANfactory",
+        page_icon=_package_file("assets/favicon.png"),
         layout="wide",
     )
-    st.title("LANfactory Network Inspectors")
+    css = _load_stylesheet()
+    st.markdown(f"<style>\n{css}\n</style>", unsafe_allow_html=True)
+    st.html(header_html(_package_file("assets/navlogo.png")))
     st.write(
         "Inspect trained LAN likelihood behavior with KDE comparisons and manifold plots."
     )
     st.caption(
-        "Network Inspectors currently support Torch models only. "
+        "Network inspectors currently support Torch models only. "
         "Each model needs a state dict (.pt) and network config (.pickle)."
     )
-    css = _load_stylesheet()
-    st.markdown(f"<style>\n{css}\n</style>", unsafe_allow_html=True)
 
     all_models = sorted(ssms.config.model_config.keys())
 
-    with st.sidebar, st.expander("Model Selection", expanded=True):
+    with st.sidebar, st.expander("Model selection", expanded=True):
         if "torch_models_base_dir" not in st.session_state:
             st.session_state["torch_models_base_dir"] = _default_base_dir()
 
@@ -481,6 +487,8 @@ def run() -> None:
 
     with manifold_view:
         _manifold_tab(model, loaded, bounds)
+
+    st.html(footer_html())
 
 
 if __name__ == "__main__":

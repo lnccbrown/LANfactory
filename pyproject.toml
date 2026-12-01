@@ -208,4 +208,4 @@ network-inspectors-ui = "lanfactory.cli.network_inspectors_ui:app"
 
 [tool.setuptools.package-data]
 "lanfactory.cli" = ["config_network_training_lan.yaml"]
-"lanfactory.network_inspectors" = ["styles.css", ".streamlit/config.toml"]
+"lanfactory.network_inspectors" = ["styles.css", ".streamlit/config.toml", "assets/*.png"]

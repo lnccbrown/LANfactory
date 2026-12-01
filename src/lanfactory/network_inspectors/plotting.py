@@ -150,8 +150,10 @@ def build_kde_vs_lan_figure(
             if row_tmp == 0 and col_tmp == 0:
                 legend = ax[row_tmp, col_tmp].legend(
                     loc="upper left",
-                    fancybox=True,
-                    shadow=True,
+                    # Design system: depth is hairlines, never shadows.
+                    fancybox=False,
+                    shadow=False,
+                    edgecolor=theme.RULE,
                     fontsize=cfg.legend_fontsize,
                 )
                 # Swatches inherit the KDE curves' alpha; show them opaque.
