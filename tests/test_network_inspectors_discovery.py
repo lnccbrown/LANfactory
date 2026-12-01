@@ -274,3 +274,34 @@ def test_model_directories_visits_each_real_directory_once(tmp_path):
 
     assert len(directories["ddm"]) == 1
     assert len(resolve_model_candidates(str(tmp_path), "ddm")) == 1
+
+
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        # A shortcut with a non-model name, shallower than the run it points at.
+        ("latest", "lan/ddm"),
+        # A non-LAN folder holding a link to the LAN run.
+        ("cpn/ddm", "lan/ddm"),
+        # A non-LAN name for the whole lan folder.
+        ("cpn", "lan"),
+    ],
+)
+def test_model_directories_alias_does_not_hide_a_lan_run(tmp_path, link, target):
+    """A link that fails the model filters must not shadow the run's real path.
+
+    Which path to a folder is kept is decided after filtering, so the walk
+    reaching a folder first through a disqualified alias cannot hide it.
+    """
+    nested = tmp_path / "lan" / "ddm"
+    _add_model_artifacts(
+        nested,
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"{RUN_A}_lan_ddm_network_config.pickle",
+    )
+    link_path = tmp_path / link
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    link_path.symlink_to(tmp_path / target, target_is_directory=True)
+
+    assert model_directories(str(tmp_path)) == {"ddm": [nested]}
+    assert len(resolve_model_candidates(str(tmp_path), "ddm")) == 1

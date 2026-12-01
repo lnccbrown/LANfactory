@@ -30,27 +30,28 @@ _NON_LAN_NETWORK_TYPES = frozenset({"cpn", "opn", "gonogo"})
 _RUN_UUID_PATTERN = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 
 
-def _iter_directories(root: Path, max_depth: int) -> Iterator[Path]:
-    """Yield subdirectories of ``root`` up to ``max_depth`` levels deep.
+def _iter_directories(root: Path, max_depth: int) -> Iterator[tuple[Path, Path]]:
+    """Yield ``(path, real path)`` for subdirectories up to ``max_depth`` deep.
 
-    Each real directory is visited once, so a symlink back up the tree (or two
-    links to one folder) neither loops nor repeats its runs.
+    Every path to a directory is yielded, links included: which of several
+    paths to one folder counts is the caller's call, made after it filters on
+    the path (a link named ``latest`` must not hide ``lan/ddm``). A link back
+    to one of its own ancestors is yielded but not entered, so it cannot loop;
+    the depth limit bounds everything else.
     """
-    seen = {root.resolve()}
-    frontier = [root]
+    frontier: list[tuple[Path, frozenset[Path]]] = [(root, frozenset({root.resolve()}))]
     for _ in range(max_depth):
-        next_frontier: list[Path] = []
-        for directory in frontier:
+        next_frontier: list[tuple[Path, frozenset[Path]]] = []
+        for directory, ancestors in frontier:
             try:
                 children = [child for child in directory.iterdir() if child.is_dir()]
             except OSError:
                 continue
             for child in children:
                 real = child.resolve()
-                if real not in seen:
-                    seen.add(real)
-                    next_frontier.append(child)
-        yield from next_frontier
+                yield child, real
+                if real not in ancestors:
+                    next_frontier.append((child, ancestors | {real}))
         frontier = next_frontier
 
 
@@ -68,8 +69,12 @@ def model_directories(base_dir: str) -> dict[str, list[Path]]:
 
     valid_ssms_models = set(ssms.config.model_config.keys())
     candidates: dict[str, list[Path]] = {}
-    for model_dir in sorted(_iter_directories(model_root, _MAX_SCAN_DEPTH)):
-        if model_dir.name not in valid_ssms_models:
+    # Real directories already listed: two qualifying paths to one folder (a
+    # link beside the run) list its runs once. Only paths that pass the
+    # filters below claim a folder, so a disqualified alias cannot hide it.
+    claimed: set[Path] = set()
+    for model_dir, real in sorted(_iter_directories(model_root, _MAX_SCAN_DEPTH)):
+        if model_dir.name not in valid_ssms_models or real in claimed:
             continue
         relative_parents = model_dir.relative_to(model_root).parts[:-1]
         if _NON_LAN_NETWORK_TYPES.intersection(relative_parents):
@@ -77,6 +82,7 @@ def model_directories(base_dir: str) -> dict[str, list[Path]]:
         has_state = any(model_dir.glob("*state_dict*"))
         has_cfg = any(model_dir.glob("*network_config*"))
         if has_state and has_cfg:
+            claimed.add(real)
             candidates.setdefault(model_dir.name, []).append(model_dir)
 
     return {model: _newest_run_first(dirs) for model, dirs in candidates.items()}
