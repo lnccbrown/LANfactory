@@ -29,7 +29,6 @@ from lanfactory.network_inspectors.api import (
 )
 from lanfactory.network_inspectors.chrome import (
     eyebrow_html,
-    footer_html,
     header_html,
 )
 from lanfactory.network_inspectors.config import (
@@ -487,8 +486,6 @@ def run() -> None:
 
     with manifold_view:
         _manifold_tab(model, loaded, bounds)
-
-    st.html(footer_html())
 
 
 if __name__ == "__main__":
