@@ -8,7 +8,7 @@ Lightweight Python package for training Likelihood Approximation Networks (LANs)
 
 ```
 src/lanfactory/                # Main package
-  cli/                         # Typer CLIs: train, upload-hf, download-hf, derive-aux
+  cli/                         # Typer CLIs: jaxtrain, torchtrain, transform-onnx, upload-hf, download-hf, derive-aux
   config/                      # Default network and training configs (LAN, CPN, OPN)
   derive/                      # Integrate a trained LAN over rt; derive cpn/opn corpora from it
   trainers/                    # Training implementations (torch_mlp.py, jax_mlp.py)
@@ -46,8 +46,11 @@ uv run ruff check src/lanfactory && uv run ruff format --check .
 ./scripts/docs.sh build
 ./scripts/docs.sh serve
 
-# Train a network (--backend torch or jax)
-uv run train --backend torch --config-path <yaml> --training-data-folder <dir> --networks-path-base <dir>
+# Train a network (PyTorch)
+uv run torchtrain --config-path <yaml> --training-data-folder <dir> --networks-path-base <dir>
+
+# Train a network (JAX)
+uv run jaxtrain --config-path <yaml> --training-data-folder <dir> --networks-path-base <dir>
 
 # Export PyTorch model to ONNX
 uv run transform-onnx --network-config-file config.pickle --state-dict-file model.pt \
@@ -78,15 +81,11 @@ but differ in output type and loss function.
 
 ### Training Backends
 
-One CLI, `train --backend {torch,jax}` (`cli/train.py`), drives both: the
-shared pipeline lives in `run_training()`; only batch-size device detection and
-network/trainer construction branch on the backend. Both write the ONNX
-artifact by default (`--no-export-onnx` to skip).
-
-- **PyTorch** (`trainers/torch_mlp.py`) — primary backend.
-  Supports CUDA, ONNX export via `torch.onnx`, full training loop with validation.
-- **JAX/Flax** (`trainers/jax_mlp.py`) — alternative backend.
-  Uses optax optimizers. Exports ONNX directly via `jax2onnx` (`onnx/jax_export.py`).
+- **PyTorch** (`torchtrain` CLI, `trainers/torch_mlp.py`) — primary backend.
+  Supports CUDA, ONNX export, full training loop with validation.
+- **JAX/Flax** (`jaxtrain` CLI, `trainers/jax_mlp.py`) — alternative backend.
+  Uses optax optimizers. Exports ONNX directly via `jax2onnx` (`onnx/jax_export.py`);
+  `jaxtrain` writes the artifact by default (`--no-export-onnx` to skip).
 
 ### ONNX Export Pipeline
 
@@ -140,9 +139,10 @@ Optional experiment tracking via MLflow. CLI flags: `--mlflow-run-name`, `--mlfl
 
 | Command | Module | Purpose |
 |---------|--------|---------|
-| `train` | `lanfactory.cli.train` | Train networks from YAML config (`--backend torch\|jax`) |
+| `torchtrain` | `lanfactory.cli.torch_train` | Train PyTorch networks from YAML config |
+| `jaxtrain` | `lanfactory.cli.jax_train` | Train JAX networks from YAML config |
 | `transform-onnx` | `lanfactory.onnx.transform_onnx` | Convert PyTorch model → ONNX |
-| `transform-jax-onnx` | `lanfactory.onnx.jax_export` | Convert a jax-trained network → ONNX |
+| `transform-jax-onnx` | `lanfactory.onnx.jax_export` | Convert a jaxtrain network → ONNX |
 | `upload-hf` | `lanfactory.cli.upload_hf` | Upload trained models to HuggingFace |
 | `download-hf` | `lanfactory.cli.download_hf` | Download models from HuggingFace |
 | `derive-aux` | `lanfactory.cli.derive_aux` | Derive a cpn/opn training corpus from a trained LAN |
