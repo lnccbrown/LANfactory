@@ -194,6 +194,12 @@ def _kde_tab(model: str, predictor) -> None:
         cols=cols,
         alpha=alpha,
         font_scale=font_scale,
+        title_fontsize=ui.KDE_TITLE_FONTSIZE * font_scale,
+        panel_title_fontsize=ui.KDE_PANEL_TITLE_FONTSIZE * font_scale,
+        xlabel_fontsize=ui.KDE_LABEL_FONTSIZE * font_scale,
+        ylabel_fontsize=ui.KDE_LABEL_FONTSIZE * font_scale,
+        legend_fontsize=ui.KDE_LEGEND_FONTSIZE * font_scale,
+        layout="constrained",
         figsize=(
             ui.KDE_FIGURE_WIDTH_IN,
             n_rows * ui.KDE_PANEL_ROW_HEIGHT_IN + ui.KDE_TITLE_HEIGHT_IN,
@@ -202,7 +208,7 @@ def _kde_tab(model: str, predictor) -> None:
     fig = build_kde_vs_lan_figure(comparison, plot_cfg)
     st.caption(
         "KDE vs LAN chart. X-axis is signed reaction time and y-axis is "
-        "likelihood. Gray curves are KDE estimates and indigo curves are LAN outputs."
+        "likelihood. Blue curves are KDE estimates and the red curve is the LAN output."
     )
     try:
         st.pyplot(fig, clear_figure=True, width=ui.KDE_FIGURE_DISPLAY_WIDTH_PX)

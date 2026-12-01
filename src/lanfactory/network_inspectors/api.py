@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     import plotly.graph_objects as go
+    from matplotlib.figure import Figure
 
 
 def _validate_parameter_df(parameter_df: pd.DataFrame, spec: ModelSpec) -> None:
@@ -152,14 +153,30 @@ def kde_vs_lan_likelihoods(
     n_reps: int = 10,
     grid: GridSpec | None = None,
     plot: PlotConfig | None = None,
-) -> None:
+) -> Figure:
     """Compare kernel density estimates from simulation data with LAN output.
 
     parameter_df: one model-compatible parameter vector per row.
     model: model name. torch_mlp_predict: predict_on_batch from get_torch_mlp.
     n_samples/n_reps: samples per KDE / KDEs per subplot.
-    grid: optional GridSpec. plot: optional PlotConfig.
+    grid: optional GridSpec. plot: optional PlotConfig (title, panel titles,
+    font sizes, colors, file name and dpi of the saved figure).
+
+    Returns the Matplotlib figure. With plot.show (the default) it is displayed
+    and closed; with show=False it stays open so the caller can add to it, and
+    closing it (plt.close(fig)) is then the caller's job.
     """
+    cfg = plot or PlotConfig()
+    # Check before the slow simulation, not after it.
+    if (
+        isinstance(parameter_df, pd.DataFrame)
+        and not isinstance(cfg.panel_titles, str)
+        and len(cfg.panel_titles) != len(parameter_df)
+    ):
+        raise ValueError(
+            f"PlotConfig.panel_titles has {len(cfg.panel_titles)} titles for"
+            f" {len(parameter_df)} parameter vectors."
+        )
     computed = compute_kde_vs_lan_likelihoods(
         parameter_df=parameter_df,
         model=model,
@@ -168,7 +185,6 @@ def kde_vs_lan_likelihoods(
         n_reps=n_reps,
         grid=grid,
     )
-    cfg = plot or PlotConfig()
 
     return plot_kde_vs_lan(computed, cfg)
 

@@ -46,7 +46,16 @@ def test_encode_choices_keeps_display_grid_and_rts():
     assert set(grid[:, 1].tolist()) == {-1, 1}  # input untouched
 
 
-@pytest.mark.parametrize("model", sorted(ssms.config.model_config))
+# Models with a continuous response (circular_diffusion reports an angle) have
+# no choices and no LAN to inspect.
+DISCRETE_CHOICE_MODELS = sorted(
+    name
+    for name, config in ssms.config.model_config.items()
+    if config.get("choices") or config.get("nchoices")
+)
+
+
+@pytest.mark.parametrize("model", DISCRETE_CHOICE_MODELS)
 def test_every_model_spec_has_one_choice_value_per_choice(model):
     spec = _spec(model)
 

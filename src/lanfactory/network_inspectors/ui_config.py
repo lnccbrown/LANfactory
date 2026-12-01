@@ -91,7 +91,7 @@ KDE_PLOT_COLUMNS = WidgetSpec(
 KDE_ALPHA = WidgetSpec(
     label="KDE alpha",
     help="Opacity of KDE overlay lines.",
-    value=0.1,
+    value=0.5,
     min_value=0.01,
     max_value=0.8,
 )
@@ -110,6 +110,12 @@ KDE_FIGURE_WIDTH_IN = 10.0
 KDE_PANEL_ROW_HEIGHT_IN = 3.0
 KDE_TITLE_HEIGHT_IN = 1.0
 KDE_FIGURE_DISPLAY_WIDTH_PX = 900
+# Text sizes in points at font scale 1, scaled by the font-scale slider. They
+# fit the 3in panel rows; PlotConfig's own defaults suit its 10in square figure.
+KDE_TITLE_FONTSIZE = 17.0
+KDE_PANEL_TITLE_FONTSIZE = 12.0
+KDE_LABEL_FONTSIZE = 12.0
+KDE_LEGEND_FONTSIZE = 10.0
 
 # 3D manifold tab --------------------------------------------------------------
 

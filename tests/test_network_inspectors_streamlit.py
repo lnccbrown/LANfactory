@@ -145,7 +145,7 @@ def test_kde_plot_options_apply_without_rerunning(tmp_path, monkeypatch):
     assert not app.exception
     assert _shows_kde_chart(app)
 
-    _slider(app, "KDE alpha").set_value(0.5).run()
+    _slider(app, "KDE alpha").set_value(0.3).run()
 
     assert _shows_kde_chart(app)
     assert not app.info  # plot options do not invalidate the result
