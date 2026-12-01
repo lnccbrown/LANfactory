@@ -76,7 +76,7 @@ class LoadedNetwork:
 
 
 def _load_predictor(
-    base_dir: str, model: str, directories: dict[str, Path] | None = None
+    base_dir: str, model: str, directories: dict[str, list[Path]] | None = None
 ) -> LoadedNetwork:
     """Load the newest run that loads, re-resolving artifacts every call.
 

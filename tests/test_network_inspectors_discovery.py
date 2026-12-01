@@ -51,7 +51,7 @@ def test_model_directories_ignores_invalid_and_unknown_directories(tmp_path):
     (tmp_path / "not_an_ssms_model" / "state_dict.pt").touch()
     (tmp_path / "not_an_ssms_model" / "network_config.pickle").touch()
 
-    assert model_directories(str(tmp_path)) == {"angle": tmp_path / "angle"}
+    assert model_directories(str(tmp_path)) == {"angle": [tmp_path / "angle"]}
 
 
 def test_resolve_model_paths_finds_nested_artifacts(tmp_path):
@@ -86,7 +86,7 @@ def test_model_directories_skips_non_lan_network_types(tmp_path):
         "ddm_network_config.pickle",
     )
 
-    assert model_directories(str(tmp_path)) == {"ddm": tmp_path / "lan" / "ddm"}
+    assert model_directories(str(tmp_path)) == {"ddm": [tmp_path / "lan" / "ddm"]}
 
 
 def test_model_directories_bounds_scan_depth(tmp_path):
@@ -148,7 +148,7 @@ def test_model_directories_prefers_pairable_directory(tmp_path):
         f"{RUN_A}_lan_ddm_network_config.pickle",
     )
 
-    assert model_directories(str(tmp_path)) == {"ddm": nested}
+    assert model_directories(str(tmp_path)) == {"ddm": [nested, tmp_path / "ddm"]}
     _, config_path = resolve_model_paths(str(tmp_path), "ddm")
     assert config_path == nested / f"{RUN_A}_lan_ddm_network_config.pickle"
 
@@ -166,7 +166,8 @@ def test_model_directories_picks_directory_with_newest_run(tmp_path, newer):
     future = newest_state.stat().st_mtime + 10
     os.utime(newest_state, (future, future))
 
-    assert model_directories(str(tmp_path)) == {"ddm": dirs[newer]}
+    older = "nested" if newer == "flat" else "flat"
+    assert model_directories(str(tmp_path)) == {"ddm": [dirs[newer], dirs[older]]}
 
 
 def test_resolve_model_paths_reuses_given_directories(tmp_path, monkeypatch):
@@ -231,3 +232,28 @@ def test_data_details_path_is_none_without_a_file_or_run_uuid(tmp_path):
 
     assert data_details_path(state) is None
     assert data_details_path(legacy) is None
+
+
+def test_resolve_model_candidates_includes_runs_from_every_layout(tmp_path):
+    """An older flat run stays available behind a newer nested one."""
+    flat, nested = tmp_path / "ddm", tmp_path / "lan" / "ddm"
+    _add_model_artifacts(
+        flat,
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"{RUN_A}_lan_ddm_network_config.pickle",
+    )
+    _add_model_artifacts(
+        nested,
+        f"ddm_lan_{RUN_B}_train_state_dict.pt",
+        f"{RUN_B}_lan_ddm_network_config.pickle",
+    )
+    newer = nested / f"ddm_lan_{RUN_B}_train_state_dict.pt"
+    future = newer.stat().st_mtime + 10
+    os.utime(newer, (future, future))
+
+    pairs = resolve_model_candidates(str(tmp_path), "ddm")
+
+    assert [state for state, _ in pairs] == [
+        newer,
+        flat / f"ddm_lan_{RUN_A}_train_state_dict.pt",
+    ]

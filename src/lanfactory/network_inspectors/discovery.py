@@ -45,8 +45,14 @@ def _iter_directories(root: Path, max_depth: int) -> Iterator[Path]:
         frontier = next_frontier
 
 
-def model_directories(base_dir: str) -> dict[str, Path]:
-    """Map each detected model name to the directory holding its artifacts."""
+def model_directories(base_dir: str) -> dict[str, list[Path]]:
+    """Map each detected model name to every directory holding its artifacts.
+
+    A model can have runs in both layouts (``<base>/<model>/`` and
+    ``<base>/lan/<model>/``); all are kept so an older run in one can stand in
+    when the newest, in the other, does not load. The directory with the newest
+    pairable run comes first.
+    """
     model_root = Path(base_dir).expanduser()
     if not model_root.exists() or not model_root.is_dir():
         return {}
@@ -64,26 +70,26 @@ def model_directories(base_dir: str) -> dict[str, Path]:
         if has_state and has_cfg:
             candidates.setdefault(model_dir.name, []).append(model_dir)
 
-    return {model: _newest_pairable(dirs) for model, dirs in candidates.items()}
+    return {model: _newest_run_first(dirs) for model, dirs in candidates.items()}
 
 
-def _newest_pairable(dirs: list[Path]) -> Path:
-    """Pick the directory holding the newest pairable checkpoint.
+def _newest_run_first(dirs: list[Path]) -> list[Path]:
+    """Order directories by their newest pairable checkpoint, newest first.
 
     Mirrors the newest-run rule inside a directory, so an old flat
-    ``<base>/<model>/`` cannot shadow a newer ``<base>/lan/<model>/`` run. When
-    nothing pairs, the first candidate is kept so resolution reports why.
+    ``<base>/<model>/`` cannot shadow a newer ``<base>/lan/<model>/`` run.
+    Directories where nothing pairs go last, in scan order, so resolution can
+    still report why.
     """
-    newest: tuple[float, Path] | None = None
+    newest: dict[Path, float] = {}
     for model_dir in dirs:
         try:
             state_dict_path, _ = pair_run_artifacts(model_dir)
         except FileNotFoundError:
             continue
-        mtime = state_dict_path.stat().st_mtime
-        if newest is None or mtime > newest[0]:
-            newest = (mtime, model_dir)
-    return newest[1] if newest is not None else dirs[0]
+        newest[model_dir] = state_dict_path.stat().st_mtime
+    pairable = sorted(newest, key=newest.__getitem__, reverse=True)
+    return pairable + [model_dir for model_dir in dirs if model_dir not in newest]
 
 
 def _run_uuid(path: Path) -> str | None:
@@ -144,7 +150,7 @@ def run_artifact_pairs(model_dir: Path) -> list[tuple[Path, Path]]:
 
 
 def resolve_model_paths(
-    base_dir: str, model: str, directories: dict[str, Path] | None = None
+    base_dir: str, model: str, directories: dict[str, list[Path]] | None = None
 ) -> tuple[Path, Path]:
     """Return the (state dict, network config) pair to load for ``model``.
 
@@ -155,16 +161,17 @@ def resolve_model_paths(
 
 
 def resolve_model_candidates(
-    base_dir: str, model: str, directories: dict[str, Path] | None = None
+    base_dir: str, model: str, directories: dict[str, list[Path]] | None = None
 ) -> list[tuple[Path, Path]]:
     """Return every (state dict, network config) pair for ``model``, newest first.
 
-    Takes ``directories`` like :func:`resolve_model_paths`.
+    Pairs from all of the model's directories are sorted together. Takes
+    ``directories`` like :func:`resolve_model_paths`.
     """
     if directories is None:
         directories = model_directories(base_dir)
-    model_dir = directories.get(model)
-    if model_dir is None:
+    model_dirs = directories.get(model)
+    if not model_dirs:
         available = sorted(directories)
         available_str = ", ".join(available) if available else "none detected"
         raise FileNotFoundError(
@@ -173,7 +180,16 @@ def resolve_model_candidates(
             f"Detected models in this base dir: {available_str}."
         )
 
-    return run_artifact_pairs(model_dir)
+    pairs: list[tuple[Path, Path]] = []
+    errors: list[FileNotFoundError] = []
+    for model_dir in model_dirs:
+        try:
+            pairs.extend(run_artifact_pairs(model_dir))
+        except FileNotFoundError as exc:
+            errors.append(exc)
+    if not pairs:
+        raise errors[0]
+    return sorted(pairs, key=lambda pair: pair[0].stat().st_mtime, reverse=True)
 
 
 def data_details_path(state_dict_path: Path) -> Path | None:
