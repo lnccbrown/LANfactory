@@ -1,8 +1,8 @@
 """Locate trained LAN artifacts on disk for the network inspectors.
 
 Finds per-model directories under a base folder (flat ``<base>/<model>/`` or
-torchtrain's ``<base>/<network_type>/<model>/``) and pairs each state dict with
-the network config written by the same training run.
+the ``train`` command's ``<base>/<network_type>/<model>/``) and pairs each
+state dict with the network config written by the same training run.
 """
 
 from __future__ import annotations
@@ -19,14 +19,14 @@ def available_models(base_dir: str) -> list[str]:
     return sorted(model_directories(base_dir))
 
 
-# torchtrain writes ``<base>/<network_type>/<model>/``; flat ``<base>/<model>/``
+# ``train`` writes ``<base>/<network_type>/<model>/``; flat ``<base>/<model>/``
 # layouts are also supported, so two levels below the base is enough. A small
 # margin keeps the scan cheap even when the base dir is something like ``~``.
 _MAX_SCAN_DEPTH = 3
 # Network types whose artifacts share model names with LANs but are not
 # loadable as LANs (different input dimension / output head).
 _NON_LAN_NETWORK_TYPES = frozenset({"cpn", "opn", "gonogo"})
-# torchtrain embeds a ``uuid.uuid1().hex`` run id in every artifact filename.
+# ``train`` embeds a ``uuid.uuid1().hex`` run id in every artifact filename.
 _RUN_UUID_PATTERN = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 
 
@@ -115,7 +115,7 @@ def _run_uuid(path: Path) -> str | None:
 def pair_run_artifacts(model_dir: Path) -> tuple[Path, Path]:
     """Return the (state dict, network config) pair from the newest run.
 
-    Artifacts are matched by the run UUID torchtrain embeds in both filenames;
+    Artifacts are matched by the run UUID ``train`` embeds in both filenames;
     when several runs match, the most recently written checkpoint wins. Files
     without a run UUID are accepted only when they are the sole candidates.
     """
@@ -160,7 +160,7 @@ def run_artifact_pairs(model_dir: Path) -> list[tuple[Path, Path]]:
     raise FileNotFoundError(
         f"Could not match a state dict to a network config from the same "
         f"training run in {model_dir}. Keep exactly one pair of artifacts, or "
-        "use torchtrain's run-UUID filenames so they can be paired."
+        "use the train command's run-UUID filenames so they can be paired."
     )
 
 
@@ -208,7 +208,7 @@ def resolve_model_candidates(
 
 
 def data_details_path(state_dict_path: Path) -> Path | None:
-    """Return the data-details file torchtrain wrote for this checkpoint's run.
+    """Return the data-details file ``train`` wrote for this checkpoint's run.
 
     It holds the model config of the training data, including the parameter
     bounds the network was trained on. None when the checkpoint has no run UUID
