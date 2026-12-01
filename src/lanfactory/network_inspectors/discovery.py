@@ -31,7 +31,12 @@ _RUN_UUID_PATTERN = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
 
 
 def _iter_directories(root: Path, max_depth: int) -> Iterator[Path]:
-    """Yield subdirectories of ``root`` up to ``max_depth`` levels deep."""
+    """Yield subdirectories of ``root`` up to ``max_depth`` levels deep.
+
+    Each real directory is visited once, so a symlink back up the tree (or two
+    links to one folder) neither loops nor repeats its runs.
+    """
+    seen = {root.resolve()}
     frontier = [root]
     for _ in range(max_depth):
         next_frontier: list[Path] = []
@@ -40,7 +45,11 @@ def _iter_directories(root: Path, max_depth: int) -> Iterator[Path]:
                 children = [child for child in directory.iterdir() if child.is_dir()]
             except OSError:
                 continue
-            next_frontier.extend(children)
+            for child in children:
+                real = child.resolve()
+                if real not in seen:
+                    seen.add(real)
+                    next_frontier.append(child)
         yield from next_frontier
         frontier = next_frontier
 

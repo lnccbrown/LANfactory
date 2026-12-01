@@ -147,6 +147,28 @@ def sweep_bounds(
     return resolve(lower), resolve(upper)
 
 
+def default_parameters(
+    model: str, config: Mapping[str, Any] | None = None
+) -> dict[str, float]:
+    """Return the model's default parameter vector, moved into its bounds.
+
+    Some ssms defaults lie outside the model's own bounds (e.g. theta in the
+    ``*_conflict_gamma_no_bias`` models), and a run's training bounds can be
+    narrower still. Each value is clamped in parameter order, so a bound that
+    names an earlier parameter (``full_ddm_rv``: ``st <= t``) uses its clamped
+    value.
+    """
+    config = _config(model, config)
+    values = {
+        param: float(value)
+        for param, value in zip(config["params"], config["default_params"], strict=True)
+    }
+    for param in config["params"]:
+        lower, upper = sweep_bounds(model, param, values, config)
+        values[param] = min(max(values[param], lower), upper)
+    return values
+
+
 def missing_parameters(row: pd.DataFrame, params: list[str]) -> list[str]:
     """Return the parameters whose first-row value is empty or not finite.
 

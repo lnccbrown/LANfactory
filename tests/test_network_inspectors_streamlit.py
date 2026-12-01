@@ -83,6 +83,66 @@ def test_load_predictor_falls_back_when_the_newest_checkpoint_fails(
     _load_predictor_cached.clear()
 
 
+def test_load_predictor_does_not_retry_a_known_failure(tmp_path, monkeypatch):
+    model_dir = tmp_path / "lan" / "ddm"
+    _add_model_artifacts(
+        model_dir,
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"{RUN_A}_lan_ddm_network_config.pickle",
+    )
+    bad = model_dir / f"ddm_lan_{RUN_B}_train_state_dict.pt"
+    bad.touch()
+    (model_dir / f"{RUN_B}_lan_ddm_network_config.pickle").touch()
+    future = bad.stat().st_mtime + 10
+    os.utime(bad, (future, future))
+    attempts = []
+
+    def load(model_file_path, **_):
+        attempts.append(model_file_path)
+        if model_file_path == str(bad):
+            raise EOFError("Ran out of input")
+        return model_file_path
+
+    monkeypatch.setattr(streamlit_app, "get_torch_mlp", load)
+    _load_predictor_cached.clear()
+    failed = {}
+
+    first = _load_predictor(str(tmp_path), "ddm", failed=failed)
+    second = _load_predictor(str(tmp_path), "ddm", failed=failed)
+
+    assert attempts.count(str(bad)) == 1
+    assert first.skipped == second.skipped == ((bad, "EOFError: Ran out of input"),)
+
+    # A rewritten checkpoint is a new version and gets tried again.
+    later = future + 10
+    os.utime(bad, (later, later))
+    _load_predictor(str(tmp_path), "ddm", failed=failed)
+    assert attempts.count(str(bad)) == 2
+    _load_predictor_cached.clear()
+
+
+def test_load_predictor_key_tells_runs_apart(tmp_path, monkeypatch):
+    """Stored results are matched on this key, not on the predictor's id()."""
+    model_dir = tmp_path / "lan" / "ddm"
+    _add_model_artifacts(
+        model_dir,
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"{RUN_A}_lan_ddm_network_config.pickle",
+    )
+    monkeypatch.setattr(streamlit_app, "get_torch_mlp", lambda **_: object())
+    _load_predictor_cached.clear()
+
+    first = _load_predictor(str(tmp_path), "ddm")
+    state = model_dir / f"ddm_lan_{RUN_A}_train_state_dict.pt"
+    later = state.stat().st_mtime + 10
+    os.utime(state, (later, later))
+    second = _load_predictor(str(tmp_path), "ddm")
+
+    assert first.key != second.key
+    assert first.key[0] == second.key[0] == str(state)
+    _load_predictor_cached.clear()
+
+
 def test_load_predictor_reports_the_newest_error_when_no_run_loads(
     tmp_path, monkeypatch
 ):
@@ -138,6 +198,10 @@ def test_app_scans_base_directory_once_per_rerun(tmp_path, monkeypatch):
         "KDE vs LAN Likelihoods",
         "LAN Manifold",
     ]
+    assert len(walks) == 1
+
+    app.run()  # a widget change reruns the script; the cached scan is reused
+
     assert len(walks) == 1
     _load_predictor_cached.clear()
 
@@ -240,4 +304,63 @@ def test_app_checks_sweeps_against_the_runs_training_bounds(tmp_path, monkeypatc
     sweep_min = next(n for n in app.number_input if n.label == "Sweep min")
     sweep_max = next(n for n in app.number_input if n.label == "Sweep max")
     assert (sweep_min.value, sweep_max.value) == (-1.0, 1.0)
+    _load_predictor_cached.clear()
+
+
+def test_run_errors_show_in_the_tab_not_as_a_traceback(tmp_path, monkeypatch):
+    app = _app_with_fake_ddm(tmp_path, monkeypatch)
+
+    def broken(**_):
+        raise RuntimeError("forward pass failed")
+
+    monkeypatch.setattr(streamlit_app, "compute_lan_manifold", broken)
+    from lanfactory.network_inspectors import api
+
+    monkeypatch.setattr(api, "compute_lan_manifold", broken)
+    _button(app, "Run Manifold").click().run()
+
+    assert not app.exception
+    assert any("forward pass failed" in error.value for error in app.error)
+    _load_predictor_cached.clear()
+
+
+def test_manifold_starts_inside_the_bounds(tmp_path, monkeypatch):
+    """ddm trained on a in [1.5, 2.5]: the registry default a = 1 is moved in."""
+    training_config = {
+        "params": ["v", "a", "z", "t"],
+        "param_bounds": [[-3.0, 1.5, 0.1, 0.0], [3.0, 2.5, 0.9, 2.0]],
+    }
+    app = _app_with_fake_ddm(
+        tmp_path, monkeypatch, {"train_data_model_config": training_config}
+    )
+
+    assert not app.exception
+    assert not app.warning, [warning.value for warning in app.warning]
+    _load_predictor_cached.clear()
+
+
+def test_kde_result_is_stale_once_the_runs_training_bounds_appear(
+    tmp_path, monkeypatch
+):
+    """Training writes the data details after the checkpoint; the parameter
+    sets resampled within the new bounds must not sit beside the old chart."""
+    app = _app_with_fake_ddm(tmp_path, monkeypatch)
+    _slider(app, "Parameter sets").set_value(1)
+    _slider(app, "Simulator samples").set_value(_slider(app, "Simulator samples").min)
+    _slider(app, "KDE repetitions").set_value(1)
+    app.run()
+    _button(app, "Run KDE vs LAN").click().run()
+    assert _shows_kde_chart(app)
+    assert streamlit_app._STALE_RESULT_NOTE not in [info.value for info in app.info]
+
+    training_config = {
+        "params": ["v", "a", "z", "t"],
+        "param_bounds": [[-0.5, 1.0, 0.4, 0.1], [0.5, 1.5, 0.6, 0.5]],
+    }
+    details = tmp_path / "lan" / "ddm" / f"ddm_lan_{RUN_A}_data_details.pickle"
+    details.write_bytes(pickle.dumps({"train_data_model_config": training_config}))
+    app.run()
+
+    assert _shows_kde_chart(app)
+    assert streamlit_app._STALE_RESULT_NOTE in [info.value for info in app.info]
     _load_predictor_cached.clear()

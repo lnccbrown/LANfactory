@@ -40,6 +40,7 @@ from lanfactory.network_inspectors.discovery import (
 from lanfactory.network_inspectors.loaders import get_torch_mlp
 from lanfactory.network_inspectors.parameters import (
     ModelBounds,
+    default_parameters,
     make_parameter_df,
     missing_parameters,
     model_bounds,
@@ -47,6 +48,7 @@ from lanfactory.network_inspectors.parameters import (
     sweep_bounds,
 )
 from lanfactory.network_inspectors.plotting import (
+    PYPLOT_LOCK,
     build_kde_vs_lan_figure,
     build_manifold_figure,
 )
@@ -66,17 +68,39 @@ def _load_stylesheet() -> str:
         )
 
 
+# Artifact paths and modification times: identifies one version of a run.
+ArtifactKey = tuple[str, int, str, int]
+
+
 @dataclass(frozen=True)
 class LoadedNetwork:
-    """The predictor of the run that loaded, and the newer runs that did not."""
+    """The predictor of the run that loaded, and the newer runs that did not.
+
+    ``key`` identifies the loaded network across reruns; unlike the predictor's
+    ``id()``, it cannot be reused by a different network after this one is
+    evicted from the cache and freed.
+    """
 
     predictor: Callable
     state_dict_path: Path
+    key: ArtifactKey
     skipped: tuple[tuple[Path, str], ...] = ()
 
 
+def _artifact_key(state_dict_path: Path, network_config_path: Path) -> ArtifactKey:
+    return (
+        str(state_dict_path),
+        state_dict_path.stat().st_mtime_ns,
+        str(network_config_path),
+        network_config_path.stat().st_mtime_ns,
+    )
+
+
 def _load_predictor(
-    base_dir: str, model: str, directories: dict[str, list[Path]] | None = None
+    base_dir: str,
+    model: str,
+    directories: dict[str, list[Path]] | None = None,
+    failed: dict[ArtifactKey, str] | None = None,
 ) -> LoadedNetwork:
     """Load the newest run that loads, re-resolving artifacts every call.
 
@@ -84,27 +108,32 @@ def _load_predictor(
     the artifact paths and modification times, so a newly finished training run
     (or a replaced checkpoint) is picked up instead of serving stale weights.
     A checkpoint that fails to load, e.g. one training is still writing, is
-    skipped for the next older run. ``directories`` reuses this rerun's
+    skipped for the next older run. ``failed`` remembers such failures by
+    artifact key, so a rerun does not load the same files again; a rewritten
+    checkpoint has a new key and is tried again. ``directories`` reuses a
     discovery scan.
     """
+    failed = {} if failed is None else failed
     skipped: list[tuple[Path, str]] = []
     for state_dict_path, network_config_path in resolve_model_candidates(
         base_dir, model, directories
     ):
+        key = _artifact_key(state_dict_path, network_config_path)
+        if key in failed:
+            skipped.append((state_dict_path, failed[key]))
+            continue
         try:
             predictor = _load_predictor_cached(
                 model=model,
-                state_dict_path=str(state_dict_path),
-                network_config_path=str(network_config_path),
-                artifact_mtimes=(
-                    state_dict_path.stat().st_mtime_ns,
-                    network_config_path.stat().st_mtime_ns,
-                ),
+                state_dict_path=key[0],
+                network_config_path=key[2],
+                artifact_mtimes=(key[1], key[3]),
             )
         except Exception as exc:
-            skipped.append((state_dict_path, f"{type(exc).__name__}: {exc}"))
+            failed[key] = f"{type(exc).__name__}: {exc}"
+            skipped.append((state_dict_path, failed[key]))
             continue
-        return LoadedNetwork(predictor, state_dict_path, tuple(skipped))
+        return LoadedNetwork(predictor, state_dict_path, key, tuple(skipped))
     newest, error = skipped[0]
     raise RuntimeError(
         f"No run of '{model}' could be loaded. The newest, {newest.name}, "
@@ -129,17 +158,29 @@ def _load_predictor_cached(
     )
 
 
+# A broad base directory is slow to walk, so the scan is not repeated on every
+# widget change. New runs in known model directories are found at once (their
+# files are listed each rerun); new model directories within the TTL.
+_SCAN_TTL_S = 10
+
+
+@st.cache_data(ttl=_SCAN_TTL_S, show_spinner=False)
+def _scan_model_directories(base_dir: str) -> dict[str, list[Path]]:
+    return model_directories(base_dir)
+
+
 _KDE_RESULT = "kde_result"
 _MANIFOLD_RESULT = "manifold_result"
+_FAILED_LOADS = "failed_checkpoint_loads"
 _STALE_RESULT_NOTE = (
     "Settings changed since this result was computed. Click Run to update it."
 )
 
 
-def _stored_result(key: str, model: str, predictor) -> dict | None:
+def _stored_result(key: str, model: str, network: LoadedNetwork) -> dict | None:
     """Return the stored result if it was computed for this model and network."""
     result = st.session_state.get(key)
-    if result is None or result["inputs"][:2] != (model, id(predictor)):
+    if result is None or result["inputs"][:2] != (model, network.key):
         return None
     return result
 
@@ -152,7 +193,7 @@ def _default_base_dir() -> str:
     return "data/torch_models"
 
 
-def _kde_tab(model: str, predictor, bounds: ModelBounds) -> None:
+def _kde_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> None:
     st.subheader("KDE vs LAN Likelihoods")
     seed = st.number_input(**ui.SEED.kwargs())
     parameter_col, samples_col, reps_col = st.columns(3)
@@ -174,9 +215,13 @@ def _kde_tab(model: str, predictor, bounds: ModelBounds) -> None:
         n_points_2c=n_points_2c,
         rt_step_2c=float(rt_step_2c),
     )
-    parameter_df = make_parameter_df(
-        model=model, n_rows=n_parameter_sets, seed=seed, config=bounds.config
-    )
+    try:
+        parameter_df = make_parameter_df(
+            model=model, n_rows=n_parameter_sets, seed=seed, config=bounds.config
+        )
+    except Exception as exc:
+        st.error(f"Could not sample parameter vectors: {exc}")
+        return
     st.caption("Generated parameter vectors")
     st.dataframe(parameter_df, width="content")
 
@@ -185,9 +230,10 @@ def _kde_tab(model: str, predictor, bounds: ModelBounds) -> None:
     # other change is flagged until the next run.
     inputs = (
         model,
-        id(predictor),
-        seed,
-        n_parameter_sets,
+        network.key,
+        # The sampled vectors themselves, not just the seed: they also depend
+        # on the bounds, which change when the run's data details appear.
+        tuple(map(tuple, parameter_df.to_numpy().tolist())),
         n_samples,
         n_reps,
         grid_spec,
@@ -198,17 +244,17 @@ def _kde_tab(model: str, predictor, bounds: ModelBounds) -> None:
                 comparison = compute_kde_vs_lan_likelihoods(
                     parameter_df=parameter_df,
                     model=model,
-                    torch_mlp_predict=predictor,
+                    torch_mlp_predict=network.predictor,
                     n_samples=n_samples,
                     n_reps=n_reps,
                     grid=grid_spec,
                 )
-        except ValueError as exc:
-            st.error(str(exc))
+        except Exception as exc:  # the network or simulator can raise anything
+            st.error(f"KDE vs LAN failed: {exc}")
             return
         st.session_state[_KDE_RESULT] = {"inputs": inputs, "comparison": comparison}
 
-    result = _stored_result(_KDE_RESULT, model, predictor)
+    result = _stored_result(_KDE_RESULT, model, network)
     if result is None:
         return
     if result["inputs"] != inputs:
@@ -234,21 +280,22 @@ def _kde_tab(model: str, predictor, bounds: ModelBounds) -> None:
             n_rows * ui.KDE_PANEL_ROW_HEIGHT_IN + ui.KDE_TITLE_HEIGHT_IN,
         ),
     )
-    fig = build_kde_vs_lan_figure(comparison, plot_cfg)
     st.caption(
         "KDE vs LAN chart. X-axis is signed reaction time and y-axis is "
         "likelihood. Blue curves are KDE estimates and the red curve is the LAN output."
     )
-    try:
-        st.pyplot(fig, clear_figure=True, width=ui.KDE_FIGURE_DISPLAY_WIDTH_PX)
-    finally:
-        plt.close(fig)
+    # Rendering reads pyplot's global state too, so it stays under the lock.
+    with PYPLOT_LOCK:
+        fig = build_kde_vs_lan_figure(comparison, plot_cfg)
+        try:
+            st.pyplot(fig, clear_figure=True, width=ui.KDE_FIGURE_DISPLAY_WIDTH_PX)
+        finally:
+            plt.close(fig)
 
 
-def _manifold_tab(model: str, predictor, bounds: ModelBounds) -> None:
+def _manifold_tab(model: str, network: LoadedNetwork, bounds: ModelBounds) -> None:
     st.subheader("LAN Manifold")
-    params = ssms.config.model_config[model]["params"]
-    defaults = ssms.config.model_config[model]["default_params"]
+    params = list(bounds.config["params"])
 
     with st.expander("Manifold Grid", expanded=True):
         n_rt_steps = st.slider(**ui.MANIFOLD_RT_STEPS.kwargs())
@@ -258,7 +305,9 @@ def _manifold_tab(model: str, predictor, bounds: ModelBounds) -> None:
     # resolve dependent bounds (full_ddm_rv: st <= t) against the edited values.
     st.caption("Base parameter vector")
     # float: some ssms defaults are ints, which would make the column integer-only.
-    base_parameter_df = pd.DataFrame([defaults], columns=params, dtype=float)
+    base_parameter_df = pd.DataFrame(
+        [default_parameters(model, bounds.config)], columns=params, dtype=float
+    )
     edited_df = st.data_editor(
         base_parameter_df,
         num_rows="fixed",
@@ -300,7 +349,7 @@ def _manifold_tab(model: str, predictor, bounds: ModelBounds) -> None:
     plot_cfg = PlotConfig(show=False, save=False)
     inputs = (
         model,
-        id(predictor),
+        network.key,
         tuple(base_values.items()),
         vary_param,
         float(sweep_min),
@@ -321,18 +370,18 @@ def _manifold_tab(model: str, predictor, bounds: ModelBounds) -> None:
                     parameter_df=edited_df,
                     vary_dict={vary_param: vary_values},
                     model=model,
-                    torch_mlp_predict=predictor,
+                    torch_mlp_predict=network.predictor,
                     grid=grid_spec,
                 )
-        except ValueError as exc:
-            st.error(str(exc))
+        except Exception as exc:  # the network can raise anything
+            st.error(f"Manifold failed: {exc}")
             return
         st.session_state[_MANIFOLD_RESULT] = {
             "inputs": inputs,
             "computation": computation,
         }
 
-    result = _stored_result(_MANIFOLD_RESULT, model, predictor)
+    result = _stored_result(_MANIFOLD_RESULT, model, network)
     if result is None:
         return
     if result["inputs"] != inputs:
@@ -363,10 +412,6 @@ def run() -> None:
         "Network Inspectors currently support Torch models only. "
         "Each model needs a state dict (.pt) and network config (.pickle)."
     )
-    # st.caption(
-    #     "Accessibility: all controls include visible labels, keyboard focus outlines, "
-    #     "and descriptive helper text."
-    # )
     css = _load_stylesheet()
     st.markdown(f"<style>\n{css}\n</style>", unsafe_allow_html=True)
 
@@ -377,9 +422,8 @@ def run() -> None:
             st.session_state["torch_models_base_dir"] = _default_base_dir()
 
         base_dir = st.text_input(**ui.BASE_DIR.kwargs(key="torch_models_base_dir"))
-        # One scan per rerun, shared by model selection and loading; the next
-        # rerun scans again so new checkpoints are still picked up.
-        directories = model_directories(base_dir)
+        # One (cached) scan, shared by model selection and loading.
+        directories = _scan_model_directories(base_dir)
         detected_models = sorted(directories)
 
         if detected_models:
@@ -406,7 +450,12 @@ def run() -> None:
             )
 
     try:
-        loaded = _load_predictor(base_dir, model, directories)
+        loaded = _load_predictor(
+            base_dir,
+            model,
+            directories,
+            st.session_state.setdefault(_FAILED_LOADS, {}),
+        )
     except Exception as exc:  # pragma: no cover - Streamlit interactive path
         st.error(str(exc))
         st.stop()
@@ -417,7 +466,6 @@ def run() -> None:
             "training may still be writing it. Showing the previous run, "
             f"{loaded.state_dict_path.name}."
         )
-    predictor = loaded.predictor
     bounds = model_bounds(model, data_details_path(loaded.state_dict_path))
     if not bounds.from_training_run:
         st.info(
@@ -429,10 +477,10 @@ def run() -> None:
     kde_view, manifold_view = st.tabs(["KDE vs LAN", "3D Manifold"])
 
     with kde_view:
-        _kde_tab(model, predictor, bounds)
+        _kde_tab(model, loaded, bounds)
 
     with manifold_view:
-        _manifold_tab(model, predictor, bounds)
+        _manifold_tab(model, loaded, bounds)
 
 
 if __name__ == "__main__":

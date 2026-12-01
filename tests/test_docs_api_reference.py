@@ -47,6 +47,10 @@ def _literal_assignment(module_path: str, name: str) -> object:
     raise AssertionError(f"No literal assignment for {name} in {module_path}")
 
 
+# CLIs that forward their arguments to another program and define no options.
+_PASS_THROUGH_LAUNCHERS = frozenset({"src/lanfactory/cli/network_inspectors_ui.py"})
+
+
 def _cli_option_flags(module_path: str) -> set[str]:
     tree = ast.parse((ROOT / module_path).read_text())
     main = next(
@@ -59,7 +63,11 @@ def _cli_option_flags(module_path: str) -> set[str]:
         None,
     )
     if main is None:
-        # Pass-through launchers (e.g. network-inspectors-ui) define no options.
+        # A pass-through launcher defines no options; any other CLI without a
+        # main() must be read some other way, not silently skipped.
+        assert module_path in _PASS_THROUGH_LAUNCHERS, (
+            f"No main() in {module_path}; read its options some other way"
+        )
         return set()
     arguments = [*main.args.posonlyargs, *main.args.args]
     defaults = [None] * (len(arguments) - len(main.args.defaults)) + list(

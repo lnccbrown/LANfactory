@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
@@ -23,6 +24,11 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 logger = logging.getLogger(__name__)
+
+# pyplot's figure registry and rcParams are process-wide, and Streamlit runs
+# each session in its own thread. Hold this while building, saving or showing a
+# KDE-vs-LAN figure so concurrent sessions do not draw with each other's style.
+PYPLOT_LOCK = threading.RLock()
 
 
 @contextmanager
@@ -65,7 +71,7 @@ def build_kde_vs_lan_figure(
     if title == "auto":
         title = "Likelihoods KDE vs. LAN: " + spec.name.upper().replace("_", "-")
 
-    with _kde_vs_lan_style(cfg):
+    with PYPLOT_LOCK, _kde_vs_lan_style(cfg):
         fig, ax = plt.subplots(
             rows,
             cfg.cols,
@@ -207,7 +213,7 @@ def plot_kde_vs_lan(
     """
     fig = build_kde_vs_lan_figure(comparison, cfg)
 
-    with _kde_vs_lan_style(cfg):
+    with PYPLOT_LOCK, _kde_vs_lan_style(cfg):
         if cfg.save:
             os.makedirs(cfg.save_dir, exist_ok=True)
             fig.savefig(

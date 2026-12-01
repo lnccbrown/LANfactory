@@ -257,3 +257,20 @@ def test_resolve_model_candidates_includes_runs_from_every_layout(tmp_path):
         newer,
         flat / f"ddm_lan_{RUN_A}_train_state_dict.pt",
     ]
+
+
+def test_model_directories_visits_each_real_directory_once(tmp_path):
+    """A link back up the tree neither loops nor lists the run twice."""
+    nested = tmp_path / "lan" / "ddm"
+    _add_model_artifacts(
+        nested,
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"{RUN_A}_lan_ddm_network_config.pickle",
+    )
+    (tmp_path / "lan" / "loop").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "ddm").symlink_to(nested, target_is_directory=True)
+
+    directories = model_directories(str(tmp_path))
+
+    assert len(directories["ddm"]) == 1
+    assert len(resolve_model_candidates(str(tmp_path), "ddm")) == 1

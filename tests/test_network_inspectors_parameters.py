@@ -8,6 +8,7 @@ import pytest
 import ssms
 
 from lanfactory.network_inspectors.parameters import (
+    default_parameters,
     make_parameter_df,
     missing_parameters,
     model_bounds,
@@ -234,3 +235,25 @@ def test_model_bounds_fall_back_when_the_file_does_not_load(tmp_path):
     path.write_bytes(b"truncated")
 
     assert not model_bounds("ddm", path).from_training_run
+
+
+@pytest.mark.parametrize("model", sorted(ssms.config.model_config))
+def test_default_parameters_lie_inside_the_bounds_for_every_model(model):
+    """Some registry defaults are out of bounds (e.g. conflict_gamma theta)."""
+    values = default_parameters(model)
+
+    assert list(values) == list(ssms.config.model_config[model]["params"])
+    assert out_of_bounds(model, values) == {}
+
+
+def test_default_parameters_follow_the_runs_training_bounds(tmp_path):
+    saved = {
+        "params": ["v", "a", "z", "t"],
+        "param_bounds": [[0.5, 1.5, 0.1, 0.0], [1.0, 2.5, 0.9, 2.0]],
+    }
+    bounds = model_bounds("ddm", _data_details(tmp_path, saved))
+
+    values = default_parameters("ddm", bounds.config)
+
+    assert values["v"] == 0.5
+    assert values["a"] == 1.5

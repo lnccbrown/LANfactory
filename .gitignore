@@ -162,6 +162,8 @@ uv.lock
 # (scripts/sync_agent_config.py materializes these from .claude/).
 .cursor/
 .agents/
-data/
-.vscode/
-notebooks/figures/
+.vscode/settings.json
+# Written by the network inspectors tutorial (docs/network_inspectors_tutorial.md).
+/data/inspector_training/
+/data/torch_models/lan/
+/notebooks/figures/
