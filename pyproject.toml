@@ -113,7 +113,7 @@ dev = [
 ]
 docs = [
     "mkdocs==1.6.1",
-    "mkdocs-material==9.8.0",
+    "mkdocs-material==9.8.2",
     "mkdocstrings==1.0.8",
     "mkdocstrings-python==2.0.10",
     "mkdocs-jupyter==0.27.0",
