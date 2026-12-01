@@ -1,7 +1,10 @@
 """Tests for network inspector Streamlit predictor loading."""
 
 import os
+import pickle
 from pathlib import Path
+
+import pytest
 
 from lanfactory.network_inspectors import streamlit_app
 from lanfactory.network_inspectors.streamlit_app import (
@@ -35,8 +38,8 @@ def test_load_predictor_picks_up_newer_run(tmp_path, monkeypatch):
         f"{RUN_A}_lan_ddm_network_config.pickle",
     )
 
-    first = _load_predictor(str(tmp_path), "ddm")
-    assert _load_predictor(str(tmp_path), "ddm") == first  # cached
+    first = _load_predictor(str(tmp_path), "ddm").predictor
+    assert _load_predictor(str(tmp_path), "ddm").predictor == first  # cached
 
     newer_state = model_dir / f"ddm_lan_{RUN_B}_train_state_dict.pt"
     newer_state.touch()
@@ -44,8 +47,59 @@ def test_load_predictor_picks_up_newer_run(tmp_path, monkeypatch):
     future = newer_state.stat().st_mtime + 10
     os.utime(newer_state, (future, future))
 
-    assert _load_predictor(str(tmp_path), "ddm") != first
+    assert _load_predictor(str(tmp_path), "ddm").predictor != first
     assert loaded[-1] == str(newer_state)
+    _load_predictor_cached.clear()
+
+
+def test_load_predictor_falls_back_when_the_newest_checkpoint_fails(
+    tmp_path, monkeypatch
+):
+    """A checkpoint training is still writing must not hide an older run."""
+    model_dir = tmp_path / "lan" / "ddm"
+    _add_model_artifacts(
+        model_dir,
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"{RUN_A}_lan_ddm_network_config.pickle",
+    )
+    partial = model_dir / f"ddm_lan_{RUN_B}_train_state_dict.pt"
+    partial.touch()
+    (model_dir / f"{RUN_B}_lan_ddm_network_config.pickle").touch()
+    future = partial.stat().st_mtime + 10
+    os.utime(partial, (future, future))
+
+    def load(model_file_path, **_):
+        if model_file_path == str(partial):
+            raise EOFError("Ran out of input")
+        return model_file_path
+
+    monkeypatch.setattr(streamlit_app, "get_torch_mlp", load)
+    _load_predictor_cached.clear()
+
+    loaded = _load_predictor(str(tmp_path), "ddm")
+
+    assert loaded.state_dict_path.name == f"ddm_lan_{RUN_A}_train_state_dict.pt"
+    assert loaded.skipped == ((partial, "EOFError: Ran out of input"),)
+    _load_predictor_cached.clear()
+
+
+def test_load_predictor_reports_the_newest_error_when_no_run_loads(
+    tmp_path, monkeypatch
+):
+    _add_model_artifacts(
+        tmp_path / "lan" / "ddm",
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"{RUN_A}_lan_ddm_network_config.pickle",
+    )
+
+    def load(**_):
+        raise EOFError("Ran out of input")
+
+    monkeypatch.setattr(streamlit_app, "get_torch_mlp", load)
+    _load_predictor_cached.clear()
+
+    with pytest.raises(RuntimeError, match="No run of 'ddm' could be loaded"):
+        _load_predictor(str(tmp_path), "ddm")
     _load_predictor_cached.clear()
 
 
@@ -88,7 +142,7 @@ def test_app_scans_base_directory_once_per_rerun(tmp_path, monkeypatch):
     _load_predictor_cached.clear()
 
 
-def _app_with_fake_ddm(tmp_path, monkeypatch):
+def _app_with_fake_ddm(tmp_path, monkeypatch, data_details=None):
     from streamlit.testing.v1 import AppTest
 
     from lanfactory.network_inspectors import loaders
@@ -102,6 +156,9 @@ def _app_with_fake_ddm(tmp_path, monkeypatch):
         f"ddm_lan_{RUN_A}_train_state_dict.pt",
         f"{RUN_A}_lan_ddm_network_config.pickle",
     )
+    if data_details is not None:
+        details = tmp_path / "lan" / "ddm" / f"ddm_lan_{RUN_A}_data_details.pickle"
+        details.write_bytes(pickle.dumps(data_details))
     app = AppTest.from_file(streamlit_app.__file__, default_timeout=120)
     app.session_state["torch_models_base_dir"] = str(tmp_path)
     return app.run()
@@ -120,13 +177,13 @@ def test_manifold_result_survives_widget_changes(tmp_path, monkeypatch):
 
     _button(app, "Run Manifold").click().run()
     assert len(app.get("plotly_chart")) == 1
-    assert not app.info
+    assert streamlit_app._STALE_RESULT_NOTE not in [info.value for info in app.info]
 
     _slider(app, "Sweep steps").set_value(5).run()
 
     assert not app.exception
     assert len(app.get("plotly_chart")) == 1
-    assert [info.value for info in app.info] == [streamlit_app._STALE_RESULT_NOTE]
+    assert streamlit_app._STALE_RESULT_NOTE in [info.value for info in app.info]
     _load_predictor_cached.clear()
 
 
@@ -148,5 +205,39 @@ def test_kde_plot_options_apply_without_rerunning(tmp_path, monkeypatch):
     _slider(app, "KDE alpha").set_value(0.3).run()
 
     assert _shows_kde_chart(app)
-    assert not app.info  # plot options do not invalidate the result
+    # plot options do not invalidate the result
+    assert streamlit_app._STALE_RESULT_NOTE not in [info.value for info in app.info]
+    _load_predictor_cached.clear()
+
+
+_BOUNDS_NOTE = "This run's training bounds were not found"
+
+
+def _shows_bounds_note(app):
+    return any(info.value.startswith(_BOUNDS_NOTE) for info in app.info)
+
+
+def test_app_says_when_the_runs_training_bounds_are_unknown(tmp_path, monkeypatch):
+    app = _app_with_fake_ddm(tmp_path, monkeypatch)
+
+    assert not app.exception
+    assert _shows_bounds_note(app)
+    _load_predictor_cached.clear()
+
+
+def test_app_checks_sweeps_against_the_runs_training_bounds(tmp_path, monkeypatch):
+    """ddm trained on v in [-1, 1]: the default sweep leaves that domain."""
+    training_config = {
+        "params": ["v", "a", "z", "t"],
+        "param_bounds": [[-1.0, 0.3, 0.1, 0.0], [1.0, 2.5, 0.9, 2.0]],
+    }
+    app = _app_with_fake_ddm(
+        tmp_path, monkeypatch, {"train_data_model_config": training_config}
+    )
+
+    assert not app.exception
+    assert not _shows_bounds_note(app)
+    sweep_min = next(n for n in app.number_input if n.label == "Sweep min")
+    sweep_max = next(n for n in app.number_input if n.label == "Sweep max")
+    assert (sweep_min.value, sweep_max.value) == (-1.0, 1.0)
     _load_predictor_cached.clear()

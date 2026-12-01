@@ -8,7 +8,9 @@ import pytest
 from lanfactory.network_inspectors import discovery
 from lanfactory.network_inspectors.discovery import (
     available_models,
+    data_details_path,
     model_directories,
+    resolve_model_candidates,
     resolve_model_paths,
 )
 
@@ -182,3 +184,50 @@ def test_resolve_model_paths_reuses_given_directories(tmp_path, monkeypatch):
     )
     with pytest.raises(FileNotFoundError, match="Detected models .*: ddm"):
         resolve_model_paths(str(tmp_path), "angle", directories)
+
+
+def test_resolve_model_candidates_lists_every_run_newest_first(tmp_path):
+    model_dir = tmp_path / "lan" / "ddm"
+    _add_model_artifacts(
+        model_dir,
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"ddm_lan_{RUN_A}_network_config.pickle",
+    )
+    newer = model_dir / f"ddm_lan_{RUN_B}_train_state_dict.pt"
+    newer.touch()
+    (model_dir / f"ddm_lan_{RUN_B}_network_config.pickle").touch()
+    future = newer.stat().st_mtime + 10
+    os.utime(newer, (future, future))
+
+    pairs = resolve_model_candidates(str(tmp_path), "ddm")
+
+    assert [state.name for state, _ in pairs] == [
+        f"ddm_lan_{RUN_B}_train_state_dict.pt",
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+    ]
+    assert [config.name for _, config in pairs] == [
+        f"ddm_lan_{RUN_B}_network_config.pickle",
+        f"ddm_lan_{RUN_A}_network_config.pickle",
+    ]
+    assert resolve_model_paths(str(tmp_path), "ddm") == pairs[0]
+
+
+def test_data_details_path_finds_the_same_runs_file(tmp_path):
+    state = tmp_path / f"ddm_lan_{RUN_A}_train_state_dict.pt"
+    state.touch()
+    details = tmp_path / f"ddm_lan_{RUN_A}_data_details.pickle"
+    details.touch()
+    (tmp_path / f"ddm_lan_{RUN_B}_data_details.pickle").touch()
+
+    assert data_details_path(state) == details
+
+
+def test_data_details_path_is_none_without_a_file_or_run_uuid(tmp_path):
+    state = tmp_path / f"ddm_lan_{RUN_A}_train_state_dict.pt"
+    state.touch()
+    (tmp_path / f"ddm_lan_{RUN_B}_data_details.pickle").touch()
+    legacy = tmp_path / "ddm_train_state_dict.pt"
+    legacy.touch()
+
+    assert data_details_path(state) is None
+    assert data_details_path(legacy) is None

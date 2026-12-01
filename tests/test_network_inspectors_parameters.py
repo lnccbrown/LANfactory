@@ -1,5 +1,7 @@
 """Tests for network inspector parameter sampling and sweep bounds."""
 
+import pickle
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,6 +10,7 @@ import ssms
 from lanfactory.network_inspectors.parameters import (
     make_parameter_df,
     missing_parameters,
+    model_bounds,
     out_of_bounds,
     sweep_bound_problems,
     sweep_bounds,
@@ -136,3 +139,98 @@ def test_sweep_bound_problems_flags_broken_lba_ordering():
     # Fixed b already below A.
     flipped = {**base, "A": 0.6}
     assert "b must exceed A" in sweep_bound_problems("lba2", "v0", flipped, 0.5, 1.0)
+
+
+def _data_details(tmp_path, model_config):
+    path = tmp_path / "run_data_details.pickle"
+    with open(path, "wb") as file:
+        pickle.dump({"train_data_model_config": model_config}, file)
+    return path
+
+
+# ddm trained on a narrower v and a than the ssms registry allows.
+DDM_TRAINING_CONFIG = {
+    "name": "ddm",
+    "params": ["v", "a", "z", "t"],
+    "param_bounds": [[-1.0, 0.5, 0.1, 0.0], [1.0, 1.5, 0.9, 2.0]],
+}
+
+
+def test_model_bounds_use_the_runs_training_bounds(tmp_path):
+    bounds = model_bounds("ddm", _data_details(tmp_path, DDM_TRAINING_CONFIG))
+
+    assert bounds.from_training_run
+    assert bounds.config["param_bounds_dict"]["v"] == (-1.0, 1.0)
+    assert bounds.config["param_bounds_dict"]["a"] == (0.5, 1.5)
+    assert sweep_bounds("ddm", "v", config=bounds.config) == (-1.0, 1.0)
+    df = make_parameter_df("ddm", n_rows=200, seed=0, config=bounds.config)
+    assert df["v"].between(-1.0, 1.0).all()
+
+
+def test_sweep_problems_use_the_runs_training_bounds(tmp_path):
+    """A sweep inside the registry bounds can still leave the training domain."""
+    bounds = model_bounds("ddm", _data_details(tmp_path, DDM_TRAINING_CONFIG))
+    base = {"v": 0.0, "a": 1.0, "z": 0.5, "t": 0.3}
+
+    assert sweep_bound_problems("ddm", "v", base, -2.0, 2.0) == []
+    assert sweep_bound_problems("ddm", "v", base, -2.0, 2.0, bounds.config) == [
+        "v sweep -2 to 2 (bounds -1 to 1)"
+    ]
+
+
+def test_model_bounds_keep_dependent_registry_endpoints(tmp_path):
+    """Positional bounds cannot say full_ddm_rv's st is bounded by t."""
+    registry = ssms.config.model_config["full_ddm_rv"]
+    named = registry["param_bounds_dict"]
+    lower = [named[param][0] for param in registry["params"]]
+    upper = [0.25 if param == "st" else named[param][1] for param in registry["params"]]
+    saved = {"params": list(registry["params"]), "param_bounds": [lower, upper]}
+
+    bounds = model_bounds("full_ddm_rv", _data_details(tmp_path, saved))
+
+    assert bounds.from_training_run
+    assert (
+        bounds.config["param_bounds_dict"]["st"] == registry["param_bounds_dict"]["st"]
+    )
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        None,  # no data-details file
+        {"params": ["v", "a", "z"], "param_bounds": [[0, 0, 0], [1, 1, 1]]},
+        {"params": ["v", "a", "z", "t"]},  # no bounds saved
+        "not a mapping",
+    ],
+)
+def test_model_bounds_fall_back_to_the_registry(tmp_path, saved):
+    path = None if saved is None else _data_details(tmp_path, saved)
+
+    bounds = model_bounds("ddm", path)
+
+    assert not bounds.from_training_run
+    assert bounds.config == ssms.config.model_config["ddm"]
+
+
+def test_model_bounds_read_bounds_saved_by_name(tmp_path):
+    saved = {
+        "params": ["v", "a", "z", "t"],
+        "param_bounds": {
+            "v": (-1.0, 1.0),
+            "a": (0.5, 1.5),
+            "z": (0.1, 0.9),
+            "t": (0.0, 2.0),
+        },
+    }
+
+    bounds = model_bounds("ddm", _data_details(tmp_path, saved))
+
+    assert bounds.from_training_run
+    assert bounds.config["param_bounds_dict"]["v"] == (-1.0, 1.0)
+
+
+def test_model_bounds_fall_back_when_the_file_does_not_load(tmp_path):
+    path = tmp_path / "run_data_details.pickle"
+    path.write_bytes(b"truncated")
+
+    assert not model_bounds("ddm", path).from_training_run

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 
@@ -31,13 +33,16 @@ from lanfactory.network_inspectors.config import (
     PlotConfig,
 )
 from lanfactory.network_inspectors.discovery import (
+    data_details_path,
     model_directories,
-    resolve_model_paths,
+    resolve_model_candidates,
 )
 from lanfactory.network_inspectors.loaders import get_torch_mlp
 from lanfactory.network_inspectors.parameters import (
+    ModelBounds,
     make_parameter_df,
     missing_parameters,
+    model_bounds,
     sweep_bound_problems,
     sweep_bounds,
 )
@@ -61,27 +66,49 @@ def _load_stylesheet() -> str:
         )
 
 
+@dataclass(frozen=True)
+class LoadedNetwork:
+    """The predictor of the run that loaded, and the newer runs that did not."""
+
+    predictor: Callable
+    state_dict_path: Path
+    skipped: tuple[tuple[Path, str], ...] = ()
+
+
 def _load_predictor(
     base_dir: str, model: str, directories: dict[str, Path] | None = None
-):
-    """Load the predictor for the newest run, re-resolving artifacts every call.
+) -> LoadedNetwork:
+    """Load the newest run that loads, re-resolving artifacts every call.
 
     Resolution happens outside the resource cache and the cache key includes
     the artifact paths and modification times, so a newly finished training run
     (or a replaced checkpoint) is picked up instead of serving stale weights.
-    ``directories`` reuses this rerun's discovery scan.
+    A checkpoint that fails to load, e.g. one training is still writing, is
+    skipped for the next older run. ``directories`` reuses this rerun's
+    discovery scan.
     """
-    state_dict_path, network_config_path = resolve_model_paths(
+    skipped: list[tuple[Path, str]] = []
+    for state_dict_path, network_config_path in resolve_model_candidates(
         base_dir, model, directories
-    )
-    return _load_predictor_cached(
-        model=model,
-        state_dict_path=str(state_dict_path),
-        network_config_path=str(network_config_path),
-        artifact_mtimes=(
-            state_dict_path.stat().st_mtime_ns,
-            network_config_path.stat().st_mtime_ns,
-        ),
+    ):
+        try:
+            predictor = _load_predictor_cached(
+                model=model,
+                state_dict_path=str(state_dict_path),
+                network_config_path=str(network_config_path),
+                artifact_mtimes=(
+                    state_dict_path.stat().st_mtime_ns,
+                    network_config_path.stat().st_mtime_ns,
+                ),
+            )
+        except Exception as exc:
+            skipped.append((state_dict_path, f"{type(exc).__name__}: {exc}"))
+            continue
+        return LoadedNetwork(predictor, state_dict_path, tuple(skipped))
+    newest, error = skipped[0]
+    raise RuntimeError(
+        f"No run of '{model}' could be loaded. The newest, {newest.name}, "
+        f"failed with {error}"
     )
 
 
@@ -125,7 +152,7 @@ def _default_base_dir() -> str:
     return "data/torch_models"
 
 
-def _kde_tab(model: str, predictor) -> None:
+def _kde_tab(model: str, predictor, bounds: ModelBounds) -> None:
     st.subheader("KDE vs LAN Likelihoods")
     seed = st.number_input(**ui.SEED.kwargs())
     parameter_col, samples_col, reps_col = st.columns(3)
@@ -147,7 +174,9 @@ def _kde_tab(model: str, predictor) -> None:
         n_points_2c=n_points_2c,
         rt_step_2c=float(rt_step_2c),
     )
-    parameter_df = make_parameter_df(model=model, n_rows=n_parameter_sets, seed=seed)
+    parameter_df = make_parameter_df(
+        model=model, n_rows=n_parameter_sets, seed=seed, config=bounds.config
+    )
     st.caption("Generated parameter vectors")
     st.dataframe(parameter_df, width="content")
 
@@ -216,7 +245,7 @@ def _kde_tab(model: str, predictor) -> None:
         plt.close(fig)
 
 
-def _manifold_tab(model: str, predictor) -> None:
+def _manifold_tab(model: str, predictor, bounds: ModelBounds) -> None:
     st.subheader("LAN Manifold")
     params = ssms.config.model_config[model]["params"]
     defaults = ssms.config.model_config[model]["default_params"]
@@ -243,7 +272,7 @@ def _manifold_tab(model: str, predictor) -> None:
         st.error(f"Enter a value for: {', '.join(missing)}.")
         return
     base_values = {param: float(edited_df[param].iloc[0]) for param in params}
-    p_min, p_max = sweep_bounds(model, vary_param, base_values)
+    p_min, p_max = sweep_bounds(model, vary_param, base_values, bounds.config)
 
     col_a, col_b, col_c = st.columns(3)
     sweep_min = col_a.number_input(**ui.SWEEP_MIN.kwargs(value=p_min))
@@ -251,12 +280,18 @@ def _manifold_tab(model: str, predictor) -> None:
     sweep_steps = col_c.slider(**ui.SWEEP_STEPS.kwargs())
 
     problems = sweep_bound_problems(
-        model, vary_param, base_values, sweep_min, sweep_max
+        model, vary_param, base_values, sweep_min, sweep_max, bounds.config
     )
-    if problems:
+    if problems and bounds.from_training_run:
         st.warning(
             "Outside the training bounds, the network extrapolates and its "
             "output is not a reliable likelihood: " + "; ".join(problems) + "."
+        )
+    elif problems:
+        st.warning(
+            "Outside ssm-simulators' default bounds for this model (the run's "
+            "own training bounds are unknown), the network may extrapolate and "
+            "its output may not be a reliable likelihood: " + "; ".join(problems) + "."
         )
 
     run_manifold = st.button("Run Manifold", type="primary", width="stretch")
@@ -371,18 +406,33 @@ def run() -> None:
             )
 
     try:
-        predictor = _load_predictor(base_dir, model, directories)
+        loaded = _load_predictor(base_dir, model, directories)
     except Exception as exc:  # pragma: no cover - Streamlit interactive path
         st.error(str(exc))
         st.stop()
 
+    for state_dict_path, error in loaded.skipped:
+        st.warning(
+            f"Skipped {state_dict_path.name}, which did not load ({error}); "
+            "training may still be writing it. Showing the previous run, "
+            f"{loaded.state_dict_path.name}."
+        )
+    predictor = loaded.predictor
+    bounds = model_bounds(model, data_details_path(loaded.state_dict_path))
+    if not bounds.from_training_run:
+        st.info(
+            "This run's training bounds were not found, so the parameter bounds "
+            "below are ssm-simulators' defaults for the model; the network's "
+            "training domain is unknown."
+        )
+
     kde_view, manifold_view = st.tabs(["KDE vs LAN", "3D Manifold"])
 
     with kde_view:
-        _kde_tab(model, predictor)
+        _kde_tab(model, predictor, bounds)
 
     with manifold_view:
-        _manifold_tab(model, predictor)
+        _manifold_tab(model, predictor, bounds)
 
 
 if __name__ == "__main__":

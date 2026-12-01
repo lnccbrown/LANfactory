@@ -92,11 +92,20 @@ def _run_uuid(path: Path) -> str | None:
 
 
 def pair_run_artifacts(model_dir: Path) -> tuple[Path, Path]:
-    """Return the (state dict, network config) pair from the same training run.
+    """Return the (state dict, network config) pair from the newest run.
 
     Artifacts are matched by the run UUID torchtrain embeds in both filenames;
     when several runs match, the most recently written checkpoint wins. Files
     without a run UUID are accepted only when they are the sole candidates.
+    """
+    return run_artifact_pairs(model_dir)[0]
+
+
+def run_artifact_pairs(model_dir: Path) -> list[tuple[Path, Path]]:
+    """Return every (state dict, network config) pair, newest checkpoint first.
+
+    The older runs let a caller fall back when the newest checkpoint does not
+    load, e.g. while training is still writing it.
     """
     state_candidates = sorted(model_dir.glob("*state_dict*"))
     config_candidates = sorted(model_dir.glob("*network_config*"))
@@ -117,7 +126,7 @@ def pair_run_artifacts(model_dir: Path) -> tuple[Path, Path]:
         if (run_uuid := _run_uuid(state)) in configs_by_uuid
     ]
     if matched:
-        return max(matched, key=lambda pair: pair[0].stat().st_mtime)
+        return sorted(matched, key=lambda pair: pair[0].stat().st_mtime, reverse=True)
 
     if (
         len(state_candidates) == 1
@@ -125,7 +134,7 @@ def pair_run_artifacts(model_dir: Path) -> tuple[Path, Path]:
         and _run_uuid(state_candidates[0]) is None
         and _run_uuid(config_candidates[0]) is None
     ):
-        return state_candidates[0], config_candidates[0]
+        return [(state_candidates[0], config_candidates[0])]
 
     raise FileNotFoundError(
         f"Could not match a state dict to a network config from the same "
@@ -142,6 +151,16 @@ def resolve_model_paths(
     Pass ``directories`` (from :func:`model_directories`) to reuse a scan the
     caller already made instead of walking ``base_dir`` again.
     """
+    return resolve_model_candidates(base_dir, model, directories)[0]
+
+
+def resolve_model_candidates(
+    base_dir: str, model: str, directories: dict[str, Path] | None = None
+) -> list[tuple[Path, Path]]:
+    """Return every (state dict, network config) pair for ``model``, newest first.
+
+    Takes ``directories`` like :func:`resolve_model_paths`.
+    """
     if directories is None:
         directories = model_directories(base_dir)
     model_dir = directories.get(model)
@@ -154,4 +173,18 @@ def resolve_model_paths(
             f"Detected models in this base dir: {available_str}."
         )
 
-    return pair_run_artifacts(model_dir)
+    return run_artifact_pairs(model_dir)
+
+
+def data_details_path(state_dict_path: Path) -> Path | None:
+    """Return the data-details file torchtrain wrote for this checkpoint's run.
+
+    It holds the model config of the training data, including the parameter
+    bounds the network was trained on. None when the checkpoint has no run UUID
+    or the run wrote no such file.
+    """
+    run_uuid = _run_uuid(state_dict_path)
+    if run_uuid is None:
+        return None
+    matches = sorted(state_dict_path.parent.glob(f"*{run_uuid}*data_details*"))
+    return matches[0] if matches else None

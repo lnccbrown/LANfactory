@@ -184,8 +184,8 @@ Start the app from the repository root:
 uv run network-inspectors-ui
 ```
 
-The app listens on `localhost` only. It loads network configs with `pickle`,
-which can run code from an untrusted file, so it must not be reachable by other
+The app listens on `localhost` only. It loads each run's network config and
+data details with `pickle`, which can run code from an untrusted file, so it must not be reachable by other
 users. Listening on `localhost` does not keep out other users logged in to the
 same machine, and SSH forwarding does not change that, so on a shared host such
 as a cluster login node, only run the app if you accept that risk
@@ -210,5 +210,12 @@ data/torch_models
 ```
 
 The **Model** selector should list both `angle` and `ddm`. Select a model, then use the `KDE vs LAN` or `3D Manifold` tab.
+
+The app loads the model's newest training run. If that checkpoint does not load,
+for example because training is still writing it, the app says so and uses the
+previous run. Parameter sets and sweep ranges stay within the bounds the run was
+trained on, read from the run's `*_data_details.pickle`. Without that file the
+app falls back to ssm-simulators' default bounds for the model and says that the
+run's training domain is unknown.
 
 The default Streamlit project configuration hides the toolbar and Deploy button through `.streamlit/config.toml`.
