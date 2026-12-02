@@ -142,6 +142,27 @@ def test_sweep_bound_problems_flags_broken_lba_ordering():
     assert "b must exceed A" in sweep_bound_problems("lba2", "v0", flipped, 0.5, 1.0)
 
 
+def test_sweep_bound_problems_ignores_transforms_that_only_rescale():
+    """lba_3_vs_constraint normalizes its drifts (no constraint) and orders a > z."""
+    base = _defaults("lba_3_vs_constraint")
+
+    # Drifts that do not sum to 1 are rescaled by ssms, not out of the domain.
+    assert sweep_bound_problems("lba_3_vs_constraint", "v0", base, 0.1, 0.9) == []
+    # The swap constraint next to it is still checked.
+    flipped = {**base, "a": 0.3, "z": 0.4}
+    assert sweep_bound_problems("lba_3_vs_constraint", "v0", flipped, 0.1, 0.9) == [
+        "a must exceed z"
+    ]
+
+
+def test_sweep_bound_problems_skips_orderings_it_cannot_evaluate():
+    """An ordering on a parameter missing from the base vector is not judged."""
+    base = {**_defaults("lba_3_vs_constraint"), "a": 0.3, "z": 0.4}
+    del base["z"]
+
+    assert sweep_bound_problems("lba_3_vs_constraint", "v0", base, 0.1, 0.9) == []
+
+
 def _data_details(tmp_path, model_config):
     path = tmp_path / "run_data_details.pickle"
     with open(path, "wb") as file:
@@ -202,6 +223,15 @@ def test_model_bounds_keep_dependent_registry_endpoints(tmp_path):
         {"params": ["v", "a", "z"], "param_bounds": [[0, 0, 0], [1, 1, 1]]},
         {"params": ["v", "a", "z", "t"]},  # no bounds saved
         "not a mapping",
+        {  # a bound that is not a (lower, upper) pair
+            "params": ["v", "a", "z", "t"],
+            "param_bounds": {
+                "v": (-1.0, 0.0, 1.0),
+                "a": (0.5, 1.5),
+                "z": (0.1, 0.9),
+                "t": (0.0, 2.0),
+            },
+        },
     ],
 )
 def test_model_bounds_fall_back_to_the_registry(tmp_path, saved):
@@ -228,6 +258,20 @@ def test_model_bounds_read_bounds_saved_by_name(tmp_path):
 
     assert bounds.from_training_run
     assert bounds.config["param_bounds_dict"]["v"] == (-1.0, 1.0)
+
+
+def test_model_bounds_keep_an_endpoint_saved_as_a_parameter_name(tmp_path):
+    """A by-name save can bound st by t, as the registry does; that is kept."""
+    registry = ssms.config.model_config["full_ddm_rv"]
+    saved_bounds = dict(registry["param_bounds_dict"])
+    saved_bounds["v"] = (-1.0, 1.0)  # narrower than the registry
+    saved = {"params": list(registry["params"]), "param_bounds": saved_bounds}
+
+    bounds = model_bounds("full_ddm_rv", _data_details(tmp_path, saved))
+
+    assert bounds.from_training_run
+    assert bounds.config["param_bounds_dict"]["v"] == (-1.0, 1.0)
+    assert bounds.config["param_bounds_dict"]["st"][1] == "t"
 
 
 def test_model_bounds_fall_back_when_the_file_does_not_load(tmp_path):

@@ -12,6 +12,7 @@ from lanfactory.network_inspectors.discovery import (
     model_directories,
     resolve_model_candidates,
     resolve_model_paths,
+    run_artifact_pairs,
 )
 
 
@@ -52,6 +53,54 @@ def test_model_directories_ignores_invalid_and_unknown_directories(tmp_path):
     (tmp_path / "not_an_ssms_model" / "network_config.pickle").touch()
 
     assert model_directories(str(tmp_path)) == {"angle": [tmp_path / "angle"]}
+
+
+@pytest.mark.parametrize("kind", ["missing", "file"])
+def test_model_directories_is_empty_without_a_base_directory(tmp_path, kind):
+    base = tmp_path / "torch_models"
+    if kind == "file":
+        base.write_text("not a directory")
+
+    assert model_directories(str(base)) == {}
+    assert available_models(str(base)) == []
+
+
+def test_model_directories_skips_a_directory_it_cannot_list(tmp_path, monkeypatch):
+    """A permission error in one folder must not hide runs in the others."""
+    readable = tmp_path / "lan" / "ddm"
+    _add_model_artifacts(
+        readable,
+        f"ddm_lan_{RUN_A}_train_state_dict.pt",
+        f"{RUN_A}_lan_ddm_network_config.pickle",
+    )
+    (tmp_path / "locked").mkdir()
+    original_iterdir = Path.iterdir
+
+    def iterdir(self):
+        if self.name == "locked":
+            raise PermissionError(f"cannot list {self}")
+        return original_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+
+    assert model_directories(str(tmp_path)) == {"ddm": [readable]}
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        ([f"{RUN_A}_lan_ddm_network_config.pickle"], "No state dict"),
+        ([f"ddm_lan_{RUN_A}_train_state_dict.pt"], "No network config"),
+    ],
+)
+def test_run_artifact_pairs_names_the_missing_artifact(tmp_path, files, message):
+    model_dir = tmp_path / "ddm"
+    model_dir.mkdir()
+    for name in files:
+        (model_dir / name).touch()
+
+    with pytest.raises(FileNotFoundError, match=message):
+        run_artifact_pairs(model_dir)
 
 
 def test_resolve_model_paths_finds_nested_artifacts(tmp_path):

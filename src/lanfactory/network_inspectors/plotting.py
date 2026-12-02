@@ -158,7 +158,9 @@ def build_kde_vs_lan_figure(
                 )
                 # Swatches inherit the KDE curves' alpha; show them opaque.
                 for handle in legend.legend_handles:
-                    if handle is not None:
+                    # Matplotlib gives None for artists it cannot draw a
+                    # swatch for; line plots always get one.
+                    if handle is not None:  # pragma: no branch
                         handle.set_alpha(1)
             else:
                 ax[row_tmp, col_tmp].legend().set_visible(False)
