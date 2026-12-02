@@ -436,3 +436,63 @@ def test_trainer_jax_mlp_non_int_seed_raises_value_error(tmp_path):
             save_outputs=False,
             export_onnx=False,
         )
+
+
+def _make_seedless_trainer():
+    from lanfactory.trainers.jax_mlp import ModelTrainerJaxMLP
+
+    network_config = {
+        "layer_sizes": [4, 1],
+        "activations": ["tanh", "linear"],
+        "train_output_type": "logprob",
+    }
+    model = JaxMLPFactory(network_config=network_config, train=True)
+    return ModelTrainerJaxMLP({"loss": "huber", "n_epochs": 1}, model, None, None)
+
+
+def test_trainer_jax_mlp_default_seed_is_valid_prng_seed():
+    """With no seed given, the trainer draws an int usable by jax.random.PRNGKey."""
+    from lanfactory.trainers.jax_mlp import _MAX_RANDOM_SEED
+
+    trainer = _make_seedless_trainer()
+
+    assert type(trainer.seed) is int
+    assert 0 <= trainer.seed < _MAX_RANDOM_SEED
+    jax.random.PRNGKey(trainer.seed)
+
+
+def test_trainer_jax_mlp_default_seed_survives_32bit_default_int(monkeypatch):
+    """The seed draw must not depend on the platform's default integer width.
+
+    NumPy's legacy RandomState draws with C ``long`` unless told otherwise, which
+    is 32-bit on Windows, so a bound above int32's max raises
+    ``ValueError: high is out of bounds for int32`` there but not on Linux.
+    Simulate that 32-bit default here so the regression is caught on every OS.
+    """
+    from lanfactory.trainers.jax_mlp import _MAX_RANDOM_SEED
+
+    assert _MAX_RANDOM_SEED > np.iinfo(np.int32).max  # else the test is vacuous
+
+    real_randint = np.random.randint
+
+    def randint_with_32bit_default(low, high=None, size=None, dtype=int):
+        # randint's default ``dtype=int`` means C long, not np.dtype(int), which is
+        # int64 on every 64-bit host under NumPy 2. Pin it to int32 explicitly so
+        # an omitted dtype is caught regardless of the OS running the test.
+        effective_dtype = np.int32 if dtype is int else dtype
+        bound = low if high is None else high
+        if bound > np.iinfo(effective_dtype).max:
+            raise ValueError("high is out of bounds for int32")
+        return real_randint(low, high, size=size, dtype=effective_dtype)
+
+    def choice_with_32bit_default(a, *args, **kwargs):
+        if isinstance(a, int) and a > np.iinfo(np.int32).max:
+            raise ValueError("high is out of bounds for int32")
+        raise AssertionError("unexpected np.random.choice call")
+
+    monkeypatch.setattr(np.random, "randint", randint_with_32bit_default)
+    monkeypatch.setattr(np.random, "choice", choice_with_32bit_default)
+
+    trainer = _make_seedless_trainer()
+
+    assert 0 <= trainer.seed < _MAX_RANDOM_SEED

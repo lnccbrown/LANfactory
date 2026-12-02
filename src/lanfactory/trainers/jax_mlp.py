@@ -26,6 +26,10 @@ try:
 except ImportError:
     print("mlflow not available")
 
+# Exclusive upper bound for a randomly drawn training seed. It exceeds int32's max
+# but fits in uint32, the range jax.random.PRNGKey accepts without x64 enabled.
+_MAX_RANDOM_SEED = 4_000_000_000
+
 
 def JaxMLPFactory(
     network_config: dict | str | None = None, train: bool = True
@@ -310,7 +314,9 @@ class ModelTrainerJaxMLP:
         self.pin_memory = pin_memory
 
         if seed is None:
-            self.seed = int(np.random.choice(4000000000))
+            # Explicit int64: the legacy default is C long, which is 32-bit on
+            # Windows and cannot represent _MAX_RANDOM_SEED.
+            self.seed = int(np.random.randint(_MAX_RANDOM_SEED, dtype=np.int64))
         else:
             self.seed = seed
         self.allow_abs_path_folder_generation = allow_abs_path_folder_generation
