@@ -61,6 +61,11 @@ def pytest_configure(config):
         level=logging.INFO,
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
+    # pytest-timer 1.0.0 registers --timer-no-color only off Windows but reads
+    # it unconditionally in its summary, so on Windows every run ends in an
+    # AttributeError and exit code 1. Give the option its default there.
+    if not hasattr(config.option, "timer_no_color"):
+        config.option.timer_no_color = False
 
 
 @pytest.fixture
