@@ -11,7 +11,7 @@ ROOT = Path(__file__).parent.parent
 
 
 def _all_exports(module_path: str) -> set[str]:
-    tree = ast.parse((ROOT / module_path).read_text())
+    tree = ast.parse((ROOT / module_path).read_text(encoding="utf-8"))
     for node in tree.body:
         if not isinstance(node, ast.Assign):
             continue
@@ -25,7 +25,7 @@ def _all_exports(module_path: str) -> set[str]:
 
 
 def _assert_documented(module_path: str, docs_path: str) -> None:
-    reference = (ROOT / docs_path).read_text()
+    reference = (ROOT / docs_path).read_text(encoding="utf-8")
     missing = sorted(
         name
         for name in _all_exports(module_path)
@@ -35,7 +35,7 @@ def _assert_documented(module_path: str, docs_path: str) -> None:
 
 
 def _literal_assignment(module_path: str, name: str) -> object:
-    tree = ast.parse((ROOT / module_path).read_text())
+    tree = ast.parse((ROOT / module_path).read_text(encoding="utf-8"))
     for node in tree.body:
         if not isinstance(node, ast.Assign):
             continue
@@ -48,7 +48,7 @@ def _literal_assignment(module_path: str, name: str) -> object:
 
 
 def _cli_option_flags(module_path: str) -> set[str]:
-    tree = ast.parse((ROOT / module_path).read_text())
+    tree = ast.parse((ROOT / module_path).read_text(encoding="utf-8"))
     main = next(
         node
         for node in tree.body
@@ -87,7 +87,9 @@ def _cli_option_flags(module_path: str) -> set[str]:
 
 
 def _project_scripts() -> dict[str, str]:
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]
     return project["scripts"]
 
 
@@ -125,7 +127,7 @@ def test_hf_exports_are_referenced() -> None:
 
 
 def test_hf_constants_are_current() -> None:
-    reference = (ROOT / "docs/api/hf.md").read_text()
+    reference = (ROOT / "docs/api/hf.md").read_text(encoding="utf-8")
     module = "src/lanfactory/hf/__init__.py"
     assert f"`{_literal_assignment(module, 'DEFAULT_REPO_ID')}`" in reference
     assert f"`{_literal_assignment(module, 'DEFAULT_LICENSE')}`" in reference
@@ -134,7 +136,7 @@ def test_hf_constants_are_current() -> None:
 
 
 def test_every_installed_cli_has_an_exact_option_reference() -> None:
-    reference = (ROOT / "docs/api/cli.md").read_text()
+    reference = (ROOT / "docs/api/cli.md").read_text(encoding="utf-8")
     scripts = _project_scripts()
     documented_commands = set(re.findall(r"^## `([^`]+)`$", reference, re.MULTILINE))
     assert documented_commands == set(scripts)
