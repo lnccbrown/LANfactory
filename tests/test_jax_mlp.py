@@ -476,10 +476,14 @@ def test_trainer_jax_mlp_default_seed_survives_32bit_default_int(monkeypatch):
     real_randint = np.random.randint
 
     def randint_with_32bit_default(low, high=None, size=None, dtype=int):
+        # randint's default ``dtype=int`` means C long, not np.dtype(int), which is
+        # int64 on every 64-bit host under NumPy 2. Pin it to int32 explicitly so
+        # an omitted dtype is caught regardless of the OS running the test.
+        effective_dtype = np.int32 if dtype is int else dtype
         bound = low if high is None else high
-        if np.dtype(dtype) != np.int64 and bound > np.iinfo(np.int32).max:
+        if bound > np.iinfo(effective_dtype).max:
             raise ValueError("high is out of bounds for int32")
-        return real_randint(low, high, size=size, dtype=dtype)
+        return real_randint(low, high, size=size, dtype=effective_dtype)
 
     def choice_with_32bit_default(a, *args, **kwargs):
         if isinstance(a, int) and a > np.iinfo(np.int32).max:
