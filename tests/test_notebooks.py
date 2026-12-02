@@ -88,7 +88,7 @@ def _run(cmd: list[str]) -> tuple[bool, str]:
 )
 def test_committed_notebook_outputs_are_portable(notebook_path: Path):
     """Keep terminal progress noise and machine-local paths out of public output."""
-    notebook = json.loads(notebook_path.read_text())
+    notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
     for cell_index, cell in enumerate(notebook["cells"]):
         for output_index, output in enumerate(cell.get("outputs", [])):
             if output.get("output_type") != "stream":
@@ -184,9 +184,9 @@ def test_marimo_source_matches_rendered_notebook(
             check=False,
         )
         assert result.returncode == 0, result.stderr[-4000:]
-        exported = json.loads(exported_path.read_text())
+        exported = json.loads(exported_path.read_text(encoding="utf-8"))
 
-    rendered = json.loads(rendered_path.read_text())
+    rendered = json.loads(rendered_path.read_text(encoding="utf-8"))
 
     def cell_contract(notebook: dict) -> list[tuple[str, list[str]]]:
         return [(cell["cell_type"], cell["source"]) for cell in notebook["cells"]]

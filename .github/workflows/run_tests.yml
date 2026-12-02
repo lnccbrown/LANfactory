@@ -9,14 +9,21 @@ permissions:
 
 jobs:
   run_tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
 
     strategy:
-      # Run every Python version to completion even if one fails, so a single
-      # version's failure doesn't cancel the others and hide their real status.
+      # Run every job to completion even if one fails, so a single version's or
+      # platform's failure doesn't cancel the others and hide their real status.
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.12", "3.13", "3.14"]
+        # Windows catches platform bugs Linux cannot, e.g. NumPy's default
+        # integer being 32-bit (lnccbrown/LANfactory#183). One Python version
+        # keeps the multi-GB torch/jax install to a single extra job.
+        include:
+          - os: windows-latest
+            python-version: "3.12"
 
     steps:
       - uses: actions/checkout@v7
@@ -48,7 +55,10 @@ jobs:
       - name: Run pytest
         run: uv run pytest
 
+      # Coverage comes from the Linux jobs only, so it stays comparable with
+      # earlier runs; the Windows job is there to catch platform failures.
       - name: Upload coverage reports to Codecov
+        if: runner.os == 'Linux'
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
