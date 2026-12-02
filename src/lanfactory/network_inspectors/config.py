@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -33,7 +33,9 @@ class ModelSpec:
         return cls(
             name=model,
             params=list(cfg["params"]),
-            choices=list(cfg["choices"]),
+            # Some ssms configs give only ``nchoices`` (e.g. lca_3); their
+            # simulators emit choices 0..n-1.
+            choices=list(cfg.get("choices") or range(cfg["nchoices"])),
             predictor=predictor,
         )
 
@@ -78,6 +80,9 @@ class PlotConfig:
         Directory for saved figures; created if missing.
     fig_scale
         Size multiplier for the manifold figure.
+    manifold_colorscale
+        Plotly colorscale of the manifold surface; the HSSM wave palette by
+        default.
     title
         Figure title. ``"auto"`` gives "Likelihoods KDE vs. LAN: <MODEL>",
         ``None`` draws no title, any other string is used as given.
@@ -116,6 +121,9 @@ class PlotConfig:
     show: bool = True
     save_dir: str = "figures/"
     fig_scale: float = 1.0
+    manifold_colorscale: list[list[float | str]] = field(
+        default_factory=lambda: [list(stop) for stop in theme.MANIFOLD_COLORSCALE]
+    )
     title: str | None = "auto"
     panel_titles: str | Sequence[str] = "index"
     title_fontsize: float = 30

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import TYPE_CHECKING, TypedDict
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -12,61 +15,63 @@ import plotly.graph_objects as go
 import seaborn as sns
 from matplotlib.font_manager import FontProperties
 from matplotlib.text import Text
-from numpy.typing import NDArray
 
 from . import theme
 from .config import ModelSpec, PlotConfig
+from .contracts import LikelihoodComparison, LikelihoodRow, ManifoldComputation
 
 if TYPE_CHECKING:
-    import pandas as pd
     from matplotlib.figure import Figure
 
 logger = logging.getLogger(__name__)
 
-
-class LikelihoodResult(TypedDict):
-    """Likelihood arrays for one parameter vector."""
-
-    lan: NDArray[np.float64]
-    kdes: list[NDArray[np.float64]]
-    params: NDArray[np.float32]
+# pyplot's figure registry and rcParams are process-wide, and Streamlit runs
+# each session in its own thread. Hold this while building, saving or showing a
+# KDE-vs-LAN figure so concurrent sessions do not draw with each other's style.
+PYPLOT_LOCK = threading.RLock()
 
 
-def _panel_title(
-    i: int, res: LikelihoodResult, spec: ModelSpec, cfg: PlotConfig
-) -> str:
+@contextmanager
+def _kde_vs_lan_style(cfg: PlotConfig) -> Iterator[None]:
+    """Apply the HSSM theme for the duration of a draw or save.
+
+    Style contexts, not sns.set(): the caller's later figures keep their style.
+    """
+    with (
+        sns.axes_style("white"),
+        sns.plotting_context("notebook", font_scale=cfg.font_scale),
+        plt.rc_context(theme.MPL_RC),
+    ):
+        yield
+
+
+def _panel_title(i: int, row: LikelihoodRow, spec: ModelSpec, cfg: PlotConfig) -> str:
     if cfg.panel_titles == "index":
         return str(i)
     if cfg.panel_titles == "params":
         return ", ".join(
-            f"{name}={value:.3g}" for name, value in zip(spec.params, res["params"])
+            f"{name}={value:.3g}" for name, value in zip(spec.params, row.params)
         )
     return cfg.panel_titles[i]
 
 
-def plot_kde_vs_lan(
-    grid: NDArray[np.float64],
-    results: list[LikelihoodResult],
-    spec: ModelSpec,
+def build_kde_vs_lan_figure(
+    comparison: LikelihoodComparison,
     cfg: PlotConfig,
 ) -> Figure:
-    """Render the KDE-vs-LAN comparison from precomputed likelihoods.
+    """Build and return the KDE-vs-LAN figure without saving or showing it.
 
-    results: list of {"lan": array, "kdes": [arrays], "params": array}, one per
-    parameter vector. Returns the figure, closed if cfg.show displayed it.
+    comparison: computed likelihoods from compute_kde_vs_lan_likelihoods. The
+    figure stays open; closing it is the caller's job.
     """
+    grid, results, spec = comparison.grid, comparison.rows, comparison.spec
     rows = int(np.ceil(len(results) / cfg.cols))
     per_choice = grid.shape[0] // spec.n_choices
     title = cfg.title
     if title == "auto":
         title = "Likelihoods KDE vs. LAN: " + spec.name.upper().replace("_", "-")
 
-    # Style contexts, not sns.set(): the caller's later figures keep their style.
-    with (
-        sns.axes_style("white"),
-        sns.plotting_context("notebook", font_scale=cfg.font_scale),
-        plt.rc_context(theme.MPL_RC),
-    ):
+    with PYPLOT_LOCK, _kde_vs_lan_style(cfg):
         fig, ax = plt.subplots(
             rows,
             cfg.cols,
@@ -87,7 +92,7 @@ def plot_kde_vs_lan(
             row_tmp = i // cfg.cols
             col_tmp = i - (cfg.cols * row_tmp)
 
-            for j, kde_like in enumerate(res["kdes"]):
+            for j, kde_like in enumerate(res.kdes):
                 if j == 0:
                     label = "KDE"
                 else:
@@ -117,11 +122,10 @@ def plot_kde_vs_lan(
                             ax=ax[row_tmp, col_tmp],
                         )
 
-            lan_like = res["lan"]
             if spec.n_choices == 2:
                 sns.lineplot(
                     x=grid[:, 0] * grid[:, 1],
-                    y=lan_like,
+                    y=res.lan,
                     color=cfg.lan_color,
                     label="MLP",
                     alpha=1,
@@ -136,7 +140,7 @@ def plot_kde_vs_lan(
 
                     sns.lineplot(
                         x=grid[per_choice * k : per_choice * (k + 1), 0],
-                        y=lan_like[per_choice * k : per_choice * (k + 1)],
+                        y=res.lan[per_choice * k : per_choice * (k + 1)],
                         color=cfg.lan_color,
                         label=label,
                         alpha=1,
@@ -144,12 +148,20 @@ def plot_kde_vs_lan(
                     )
 
             if row_tmp == 0 and col_tmp == 0:
-                ax[row_tmp, col_tmp].legend(
+                legend = ax[row_tmp, col_tmp].legend(
                     loc="upper left",
-                    fancybox=True,
-                    shadow=True,
+                    # Design system: depth is hairlines, never shadows.
+                    fancybox=False,
+                    shadow=False,
+                    edgecolor=theme.RULE,
                     fontsize=cfg.legend_fontsize,
                 )
+                # Swatches inherit the KDE curves' alpha; show them opaque.
+                for handle in legend.legend_handles:
+                    # Matplotlib gives None for artists it cannot draw a
+                    # swatch for; line plots always get one.
+                    if handle is not None:  # pragma: no branch
+                        handle.set_alpha(1)
             else:
                 ax[row_tmp, col_tmp].legend().set_visible(False)
 
@@ -190,6 +202,22 @@ def plot_kde_vs_lan(
         for axes in fig.axes:
             axes.tick_params(labelsize=plt.rcParams["xtick.labelsize"])
 
+    return fig
+
+
+def plot_kde_vs_lan(
+    comparison: LikelihoodComparison,
+    cfg: PlotConfig,
+) -> Figure:
+    """Render the KDE-vs-LAN comparison from precomputed likelihoods.
+
+    comparison: computed likelihoods from compute_kde_vs_lan_likelihoods.
+    Saves and shows the figure as cfg asks and returns it, closed if cfg.show
+    displayed it.
+    """
+    fig = build_kde_vs_lan_figure(comparison, cfg)
+
+    with PYPLOT_LOCK, _kde_vs_lan_style(cfg):
         if cfg.save:
             os.makedirs(cfg.save_dir, exist_ok=True)
             fig.savefig(
@@ -205,10 +233,14 @@ def plot_kde_vs_lan(
     return fig
 
 
-def plot_manifold(
-    manifold: pd.DataFrame, spec: ModelSpec, vary_name: str, cfg: PlotConfig
+def build_manifold_figure(
+    computation: ManifoldComputation, cfg: PlotConfig
 ) -> go.Figure:
-    """Render an interactive 3D LAN likelihood manifold."""
+    """Build and return an interactive Plotly manifold figure."""
+    manifold = computation.manifold
+    spec = computation.spec
+    vary_name = computation.vary_name
+
     plot_data = manifold.assign(signed_rt=manifold["rt"] * manifold["choice"])
     surface = (
         plot_data.pivot(index="vary", columns="signed_rt", values="likelihood")
@@ -222,7 +254,7 @@ def plot_manifold(
                 x=surface.columns.to_numpy(dtype=float),
                 y=surface.index.to_numpy(dtype=float),
                 z=surface.to_numpy(dtype=float),
-                colorscale=theme.MANIFOLD_COLORSCALE,
+                colorscale=cfg.manifold_colorscale,
                 colorbar={"title": "Likelihood"},
             )
         ]
@@ -244,6 +276,14 @@ def plot_manifold(
             "camera": {"eye": {"x": 1.6, "y": 1.6, "z": 1.6}},
         },
     )
+
+    return fig
+
+
+def plot_manifold(computation: ManifoldComputation, cfg: PlotConfig) -> go.Figure:
+    """Render an interactive 3D LAN likelihood manifold."""
+    fig = build_manifold_figure(computation, cfg)
+    spec = computation.spec
 
     if cfg.save:
         os.makedirs(cfg.save_dir, exist_ok=True)

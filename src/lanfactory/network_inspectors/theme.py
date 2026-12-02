@@ -46,7 +46,9 @@ WAVE = [
     "#3bf3b4",
     "#72ffa4",
 ]
-MANIFOLD_COLORSCALE = [[i / (len(WAVE) - 1), color] for i, color in enumerate(WAVE)]
+MANIFOLD_COLORSCALE: list[list[float | str]] = [
+    [i / (len(WAVE) - 1), color] for i, color in enumerate(WAVE)
+]
 
 MPL_RC: dict[RcKeyType, Any] = {
     "font.family": "sans-serif",

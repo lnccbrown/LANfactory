@@ -163,3 +163,7 @@ uv.lock
 .cursor/
 .agents/
 .vscode/settings.json
+# Written by the network inspectors tutorial (docs/network_inspectors_tutorial.md).
+/data/inspector_training/
+/data/torch_models/lan/
+/notebooks/figures/
