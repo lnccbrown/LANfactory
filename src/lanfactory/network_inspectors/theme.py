@@ -1,73 +1,43 @@
 """HSSM design-system values for the network-inspection plots.
 
-The values come from the HSSM design system tokens (``tokens.json`` in
-hssm_design_system), the same ones ``docs/styles/tokens.css`` carries. Plots sit
-on white in every theme; the network likelihood is the dark top layer and the
-simulated KDEs the light layer beneath it.
+The shared values come from ``_design_tokens``, which HSSMSpine generates from
+the design-system tokens (``tokens.json`` in hssm_design_system) and vendors
+here; regenerate and sync it there rather than editing it. This module keeps the
+names the plots use and the choices specific to these plots. Plots sit on white
+in every theme; the network likelihood is the dark top layer and the simulated
+KDEs the light layer beneath it.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import copy
+from typing import TYPE_CHECKING, Any, cast
+
+from . import _design_tokens
 
 if TYPE_CHECKING:
     from matplotlib.typing import RcKeyType
 
-PAPER = "#ffffff"
-INK = "#20303a"
-MUTED = "#5b6b75"
-RULE = "#dcdff2"
+PAPER = _design_tokens.PAPER
+INK = _design_tokens.PAPER_INK
+MUTED = _design_tokens.MUTED
+RULE = _design_tokens.RULE
 
-LAN_COLOR = "#ae043e"  # plot-predicted
-KDE_COLOR = "#1799d1"  # plot-observed
+LAN_COLOR = _design_tokens.PLOT_PREDICTED
+KDE_COLOR = _design_tokens.PLOT_OBSERVED
 
-LINE_WIDTH = 1.25
+LINE_WIDTH = _design_tokens.PLOT_LINE_WIDTH
 # plot-observed has 3.2:1 contrast on white, so its lines need at least 1.5 pt.
 KDE_LINE_WIDTH = 1.5
 KDE_ALPHA = 0.5
-FONT_FAMILY = "IBM Plex Sans"
-FALLBACK_FONTS = ["DejaVu Sans", "Arial", "Liberation Sans", "sans-serif"]
+FONT_FAMILY, *FALLBACK_FONTS = _design_tokens.FONT_SANS
 
-WAVE = [
-    "#480080",
-    "#402392",
-    "#3538a1",
-    "#264bae",
-    "#115bb9",
-    "#006bc1",
-    "#007bc8",
-    "#008acd",
-    "#1799d1",
-    "#00aad8",
-    "#00b9d8",
-    "#00c8d5",
-    "#00d8cf",
-    "#00e6c3",
-    "#3bf3b4",
-    "#72ffa4",
-]
+WAVE = list(_design_tokens.WAVE)
 MANIFOLD_COLORSCALE: list[list[float | str]] = [
     [i / (len(WAVE) - 1), color] for i, color in enumerate(WAVE)
 ]
 
-MPL_RC: dict[RcKeyType, Any] = {
-    "font.family": "sans-serif",
-    "font.sans-serif": [FONT_FAMILY, *FALLBACK_FONTS],
-    "text.color": INK,
-    "axes.labelcolor": INK,
-    "axes.titlecolor": INK,
-    "axes.edgecolor": MUTED,
-    "axes.facecolor": PAPER,
-    "figure.facecolor": PAPER,
-    "savefig.facecolor": PAPER,
-    "axes.spines.top": False,
-    "axes.spines.right": False,
-    "xtick.color": MUTED,
-    "ytick.color": MUTED,
-    "xtick.labelcolor": INK,
-    "ytick.labelcolor": INK,
-    "legend.edgecolor": RULE,
-    "lines.linewidth": LINE_WIDTH,
-}
+# A copy, so a caller changing it cannot change the vendored module's dict.
+MPL_RC = cast("dict[RcKeyType, Any]", copy.deepcopy(_design_tokens.MPL_RC))
 
 PLOTLY_FONT = {"family": f"{FONT_FAMILY}, {', '.join(FALLBACK_FONTS)}", "color": INK}
