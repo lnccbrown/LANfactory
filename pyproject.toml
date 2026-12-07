@@ -31,12 +31,12 @@ classifiers = [
 ]
 
 dependencies = [
-    # Floor tracks HSSM's (>=0.16.0) so training data never comes from an older
+    # Floor tracks HSSM's (>=0.17.1) so training data never comes from an older
     # simulator than inference uses: 0.14.0 masks omissions on rts, 0.15.0
     # declares the response-time support edge (ndt_edge_shift) in model configs,
-    # 0.16.0 adds the softmax_inv_temperature choice-only models. See
-    # HSSMSpine#118.
-    "ssm-simulators>=0.17.0",
+    # 0.16.0 adds the softmax_inv_temperature choice-only models, 0.17.1 seeds
+    # the LBA simulators from random_state. See HSSMSpine#118.
+    "ssm-simulators>=0.17.1",
     "scipy>=1.15.2",
     "pandas>=2.2.3",
     "torch>=2.10.0",
