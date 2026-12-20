@@ -3,8 +3,8 @@ path: tiny train, export, three-way numerical agreement, gradient agreement.
 
 Mirrors ``tests/test_sbi_nle_export.py`` so the bayesflow exporter inherits the
 same coverage shape as the sbi exporter. The fixture bakes in the v1
-constraints (permutation=None, AffineTransform(clamp=False), silu activation,
-no actnorm) — see lanfactory.onnx.bayesflow module docstring for the full list.
+constraints (permutation=None, AffineTransform(clamp=False), no actnorm) — see
+lanfactory.onnx.bayesflow module docstring for the full list.
 """
 
 # KERAS_BACKEND must be torch and set BEFORE importing keras / bayesflow;
@@ -64,13 +64,9 @@ def _build_nle_approximator() -> bf.ContinuousApproximator:
     return bf.ContinuousApproximator(
         inference_network=bf.networks.CouplingFlow(
             depth=4,
-            # silu decomposes to Sigmoid + Mul under ONNX; default hard_silu
-            # emits a single HardSwish op that jaxonnxruntime can't run.
-            subnet_kwargs={
-                "widths": (32, 32),
-                "activation": "silu",
-                "dropout": None,
-            },
+            # Default activation on purpose: hard_silu traces to HardSwish, which
+            # the exporter must write as base ops for jaxonnxruntime to run it.
+            subnet_kwargs={"widths": (32, 32), "dropout": None},
             # FixedPermutation uses keras.ops.take → aten::ravel, unsupported
             # in ONNX opsets 17/20.
             permutation=None,
