@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+import numpy as np
+import onnx
 import torch
 from torch import nn
 
@@ -144,6 +146,45 @@ def transform_sbi_to_onnx(
         dynamo=False,
         opset_version=opset,
     )
+    model = onnx.load(path)
+    _clamp_slice_bounds_to_int32(model)
+    onnx.save(model, path)
+
+
+def _clamp_slice_bounds_to_int32(model: onnx.ModelProto) -> None:
+    """Clamp constant ``Slice`` starts and ends to the int32 range, in place.
+
+    Tracing an open-ended slice such as ``x[..., k:]`` bakes an ``INT64_MAX``
+    'ends' sentinel into the graph. HSSM runs the graph through
+    ``jaxonnxruntime`` without ``jax_enable_x64``, where that int64 wraps to
+    ``-1`` and "slice to end" silently becomes "drop the last element". ONNX
+    clamps out-of-range bounds to the dimension, so ``INT32_MAX`` selects the
+    same elements and survives the int32 cast.
+
+    The wrappers below use bounded slices, but the estimator's own code is not
+    ours: since sbi 0.28.1 the MADE inside a MAF ends in such a slice
+    (``sbi.utils.nn_utils.TransformMADEWrapper``).
+    """
+    constants = {init.name: init for init in model.graph.initializer}
+    for node in model.graph.node:
+        if node.op_type == "Constant":
+            constants.update(
+                (node.output[0], attr.t)
+                for attr in node.attribute
+                if attr.name == "value"
+            )
+    int32 = np.iinfo(np.int32)
+    for node in model.graph.node:
+        if node.op_type != "Slice":
+            continue
+        for name in node.input[1:3]:  # starts, ends
+            if (tensor := constants.get(name)) is not None:
+                bounds = onnx.numpy_helper.to_array(tensor)
+                tensor.CopyFrom(
+                    onnx.numpy_helper.from_array(
+                        bounds.clip(int32.min, int32.max), tensor.name
+                    )
+                )
 
 
 class _NLELogProbWrapper(nn.Module):

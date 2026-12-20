@@ -273,13 +273,15 @@ def test_transform_rejects_nonpositive_dims(tmp_path: Path) -> None:
 def test_export_int64_values_fit_in_int32(
     trained_nle: torch.nn.Module, tmp_path: Path
 ) -> None:
-    """Regression: bounded input slices keep all int64 graph values within int32.
+    """Regression: every int64 value in the exported graph fits in int32.
 
-    An open-ended ``combined[theta_dim:]`` slice bakes an ``INT64_MAX`` ``Slice``
+    An open-ended slice such as ``x[k:]`` bakes an ``INT64_MAX`` ``Slice``
     'ends' sentinel into the graph; under ``jax_enable_x64=False`` that int64
     truncates and ``INT64_MAX`` wraps to ``-1`` — silently turning "slice to end"
-    into "drop the last element". The NLE and NRE wrappers share the identical
-    bounded-slice code, so this guards both modes against a regression.
+    into "drop the last element". The wrappers slice with explicit ends, and the
+    exporter clamps the bounds that the estimator's own code emits (since sbi
+    0.28.1 a MAF has one open-ended slice per autoregressive transform). NLE
+    and NRE share both, so this guards both modes against a regression.
     """
     onnx_path = tmp_path / "sbi_nle_int_range.onnx"
     transform_sbi_to_onnx(
