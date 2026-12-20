@@ -82,6 +82,15 @@ The exporter writes float32 graphs. Consumer-side dtype configuration belongs
 to HSSM; follow its linked ONNX contract rather than copying a PyMC boundary
 recipe from this exporter reference.
 
+## Integer range
+
+Every integer stored in the exported graph fits in int32. Tracing an
+open-ended slice (`x[k:]`) writes `INT64_MAX` as the slice end, which wraps to
+`-1` in a consumer that runs JAX without `jax_enable_x64`. The exporter
+therefore clamps constant `Slice` bounds to the int32 range; ONNX clamps
+out-of-range bounds to the dimension, so the result is unchanged. sbi's MAF
+has contained such a slice since sbi 0.28.1.
+
 ## Related API
 
 - [`lanfactory.onnx.transform_sbi_to_onnx`](api/onnx.md) — the exporter.
