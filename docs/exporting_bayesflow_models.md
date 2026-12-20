@@ -22,7 +22,7 @@ are invariant to z-score standardization.
 ## Known constraints (v1)
 
 The constraints below were uncovered by the C-series validation spike. They
-fall into four buckets.
+fall into three buckets.
 
 ### 1. KERAS_BACKEND must be `torch`
 
@@ -41,27 +41,7 @@ at opset 17/20. Override them at training time:
 | `use_actnorm` | `False` | Not validated in v1. May work; not tested. |
 | `transform` | `AffineTransform(clamp=False)` (explicit instance) | Default `clamp=True` emits `ops.arcsinh`, which exports as `aten::asinh`. Unsupported in opset 17/20. Pass an explicit instance — bayesflow's `find_transform("affine")` silently drops `transform_kwargs` (upstream bug). |
 
-### 3. Subnet activation
-
-The default coupling MLP activation is `"hard_silu"` (HardSwish, the
-piecewise-linear approximation to SiLU). PyTorch exports HardSwish as a
-single fused ONNX op (`HardSwish`, added in opset 14) preserving the
-efficiency motivation behind the function. jaxonnxruntime does not yet
-implement a handler for that op.
-
-**Workaround**: use `"silu"` (the smooth Swish, `x · σ(x)`). It decomposes
-to `Sigmoid + Mul` on export — primitive ops every runtime supports. The
-two functions differ by at most ~0.14 across the real line (max around
-`|x| ≈ 3`) and are interchangeable for SBI accuracy. Set:
-
-```python
-subnet_kwargs={"widths": (...), "activation": "silu", "dropout": None}
-```
-
-`dropout=None` is recommended for a cleaner inference-time trace; the
-trained weights are unchanged by this.
-
-### 4. Adapter must be identity
+### 3. Adapter must be identity
 
 The exporter raises `ValueError` if `approximator.adapter` contains any
 transforms. The bayesflow `Adapter` pipeline is implemented in numpy
@@ -78,12 +58,31 @@ style chains. Move pointwise transforms (log/sqrt of observations) into your
 simulator output and apply them externally to your HSSM data before
 sampling.
 
+## Subnet activation
+
+The activation is not a constraint. These export and run in jaxonnxruntime at
+the default opset: `relu`, `tanh`, `silu`, `mish`, `gelu`, `selu`, `softplus`,
+`hard_silu` and `elu`.
+
+Two of them need help from the exporter. `"hard_silu"` (the default coupling
+MLP activation) and `"elu"` trace to the single ONNX ops `HardSwish` and `Elu`,
+which jaxonnxruntime does not implement. The exporter writes both as base ops
+(`Relu`, `Min`, `Exp`, `Mul`, …) with the same values and gradients, so the
+file loads in HSSM like any other. A model trained with `"silu"` to avoid
+`HardSwish`, as this page used to advise, keeps working unchanged.
+
+An activation outside the list may still trace to an op the runtime lacks; the
+three-way check in the tutorial catches that before you publish.
+
+`dropout=None` is recommended for a cleaner inference-time trace; the
+trained weights are unchanged by this.
+
 ## Explicitly out of scope (v1)
 
 | Excluded | Reason |
 |---|---|
 | Discrete + continuous observations (MNLE-style) | bayesflow has no MNLE-equivalent approximator; would need new network types and training objectives. |
-| Non-identity adapters | Numpy-only operations can't be baked into ONNX; see Constraint 4 above. Pointwise tensor adapter ops (log, sqrt, scale) are a candidate for v1.x. |
+| Non-identity adapters | Numpy-only operations can't be baked into ONNX; see Constraint 3 above. Pointwise tensor adapter ops (log, sqrt, scale) are a candidate for v1.x. |
 | Transformer / attention summary networks | Contain `LayerNormalization` (no jaxonnxruntime handler) and dynamic-shape attention. |
 | FlowMatching, DiffusionModel, ConsistencyModel inference networks | `log_prob` requires ODE integration, not ONNX-exportable. |
 | `KERAS_BACKEND=jax` workflows | Use the bayesflow LRE-style in-memory JAX callable path (see [`bayesflow_lre_integration.ipynb`](https://lnccbrown.github.io/HSSM/tutorials/bayesflow_lre_integration/) in HSSM). |

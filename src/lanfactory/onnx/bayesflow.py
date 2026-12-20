@@ -47,15 +47,11 @@ Hard constraints for v1
       ``find_transform("affine")`` silently drops ``transform_kwargs``
       (upstream bug), and the default ``clamp=True`` emits ``aten::asinh``
       which neither opset 17 nor 20 can export.
-    - ``subnet_kwargs={"activation": ..., ...}`` — any smooth activation that
-      decomposes to base ONNX ops works (``"silu"`` → ``Sigmoid`` + ``Mul``,
-      ``"relu"`` → ``Relu``, ``"tanh"`` → ``Tanh``). The CouplingFlow default
-      ``"hard_silu"`` (= HardSwish, a piecewise-linear approximation of SiLU)
-      exports as the single ONNX op ``HardSwish`` (added in opset 14), which
-      jaxonnxruntime does not yet implement. Workarounds: pick ``"silu"`` at
-      training time, or upstream a ``HardSwish`` handler to jaxonnxruntime
-      (decomposition: ``x * Clip(x + 3, 0, 6) / 6``).
     - ``use_actnorm=False`` (untested with ActNorm in v1).
+* Activations are not constrained. ``"hard_silu"`` (the CouplingFlow subnet
+  default) and ``"elu"`` would export as the single ONNX ops ``HardSwish`` and
+  ``Elu``, which jaxonnxruntime does not implement, so the exporter writes
+  them as base ops instead (see :func:`_decomposed_activations`).
 * Continuous observations only. MNLE-style discrete + continuous mixes are
   out of v1 scope (mirrors sbi v1 scope).
 
@@ -66,6 +62,8 @@ user to satisfy at training time. We enforce what we can introspect cheaply.
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Callable, Iterator
 from typing import Any, Literal
 
 import numpy as np
@@ -73,6 +71,58 @@ import torch
 from torch import nn
 
 __all__ = ["transform_bayesflow_to_onnx"]
+
+
+def _const(g: Any, value: float) -> Any:
+    return g.op("Constant", value_t=torch.tensor(value))
+
+
+def _hardswish_symbolic(g: Any, x: Any) -> Any:
+    """Write HardSwish as ``x * min(relu(x + 3), 6) / 6``.
+
+    ``Relu`` and ``Min`` rather than ``Clip``: the ``Clip`` handler of
+    jaxonnxruntime 0.3.0 fails on current JAX.
+    """
+    relu6 = g.op("Min", g.op("Relu", g.op("Add", x, _const(g, 3.0))), _const(g, 6.0))
+    return g.op("Div", g.op("Mul", x, relu6), _const(g, 6.0))
+
+
+def _elu_symbolic(
+    g: Any, x: Any, alpha: float, scale: float, input_scale: float
+) -> Any:
+    """Write Elu as ``relu(x) + alpha * (exp(min(x, 0)) - 1)``."""
+    if scale != 1.0 or input_scale != 1.0:  # torch's own Elu export refuses these too
+        raise NotImplementedError("Elu export supports scale=1, input_scale=1 only.")
+    expm1 = g.op("Sub", g.op("Exp", g.op("Min", x, _const(g, 0.0))), _const(g, 1.0))
+    return g.op("Add", g.op("Relu", x), g.op("Mul", _const(g, alpha), expm1))
+
+
+@contextlib.contextmanager
+def _decomposed_activations(opset: int) -> Iterator[None]:
+    """Export HardSwish and Elu as base ONNX ops while the block runs.
+
+    torch writes both as single ONNX ops that jaxonnxruntime (HSSM's loader)
+    does not implement. Base ops load in every HSSM release, so the gap is
+    closed here, in the artifact, rather than by patching the runtime.
+
+    Limit: a caller's own custom symbolic for these two ops at this opset is
+    replaced and then dropped. Save and restore it if anyone ever registers one.
+    """
+    # Local import: this is TorchScript-exporter API, and `import lanfactory.onnx`
+    # must not depend on it.
+    from torch.onnx import symbolic_helper
+
+    symbolics: dict[str, Callable[..., Any]] = {
+        "aten::hardswish": _hardswish_symbolic,
+        "aten::elu": symbolic_helper.parse_args("v", "f", "f", "f")(_elu_symbolic),
+    }
+    for name, symbolic in symbolics.items():
+        torch.onnx.register_custom_op_symbolic(name, symbolic, opset)
+    try:
+        yield
+    finally:
+        for name in symbolics:
+            torch.onnx.unregister_custom_op_symbolic(name, opset)
 
 
 def transform_bayesflow_to_onnx(
@@ -164,13 +214,14 @@ def transform_bayesflow_to_onnx(
     combined_input_dim = example_theta_dim + example_x_dim
     # Rank-1 dummy: see module docstring for why this matters (vmap survival).
     dummy_input = torch.randn(combined_input_dim, requires_grad=True)
-    torch.onnx.export(
-        wrapper,
-        dummy_input,
-        path,
-        dynamo=False,
-        opset_version=opset,
-    )
+    with _decomposed_activations(opset):
+        torch.onnx.export(
+            wrapper,
+            dummy_input,
+            path,
+            dynamo=False,
+            opset_version=opset,
+        )
 
 
 def _assert_identity_adapter(approximator: Any) -> None:

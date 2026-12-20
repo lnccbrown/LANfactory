@@ -83,7 +83,7 @@ def trained_bayesflow_for_ddm(tmp_path_factory) -> Path:
             depth=4,
             subnet_kwargs={
                 "widths": (64, 64),
-                "activation": "silu",  # see lanfactory.onnx.bayesflow on hard_silu
+                "activation": "silu",
                 "dropout": None,
             },
             permutation=None,  # avoids aten::ravel in ONNX trace

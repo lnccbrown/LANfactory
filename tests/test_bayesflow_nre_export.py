@@ -9,6 +9,7 @@ correction is needed — ratios are invariant under z-score standardization.
 # KERAS_BACKEND must be torch and precede any keras / bayesflow import. See the
 # nle test for why; force it (not setdefault) so a stray KERAS_BACKEND in the
 # environment can't silently run these tests on jax.
+import io
 import os
 
 os.environ["KERAS_BACKEND"] = "torch"
@@ -48,9 +49,8 @@ _X_DIM = 2
 def _build_nre_approximator() -> bf.RatioApproximator:
     """RatioApproximator with v1 ONNX-friendly knobs.
 
-    The inference network is a small MLP classifier; we override to silu
-    (default ``mish`` exports as a fused op missing in jaxonnxruntime) and
-    disable residual/dropout for a clean inference-time trace.
+    The inference network is a small MLP classifier with residual/dropout
+    disabled for a clean inference-time trace.
     """
     return bf.RatioApproximator(
         inference_network=bf.networks.MLP(
@@ -285,3 +285,78 @@ def test_nre_wrapper_standardizes_conditions_only() -> None:
     assert out.ndim == 0
     # echo: θ.sum()=6 (raw) + x_std.sum()=2 → 8.
     assert torch.isclose(out, torch.tensor(8.0))
+
+
+@pytest.mark.parametrize(
+    "activation",
+    # The list docs/exporting_bayesflow_models.md promises. hard_silu and elu
+    # trace to HardSwish and Elu, which jaxonnxruntime has no handler for.
+    ["hard_silu", "elu", "relu", "tanh", "silu", "mish", "gelu", "selu", "softplus"],
+)
+def test_activations_export_and_run_in_jaxonnxruntime(
+    activation: str, tmp_path: Path
+) -> None:
+    """Every documented activation gives the torch value and gradient."""
+    from lanfactory.onnx.bayesflow import _BayesflowNRELogRatioWrapper
+
+    keras.utils.set_random_seed(0)
+    approximator = bf.RatioApproximator(
+        inference_network=bf.networks.MLP(
+            widths=(16, 16), activation=activation, residual=False, dropout=None
+        ),
+        standardize=None,
+        K=4,
+    )
+    approximator.build(
+        {
+            "inference_variables": (None, _THETA_DIM),
+            "inference_conditions": (None, _X_DIM),
+        }
+    )
+    onnx_path = tmp_path / "nre.onnx"
+    transform_bayesflow_to_onnx(
+        approximator,
+        str(onnx_path),
+        mode="nre",
+        example_theta_dim=_THETA_DIM,
+        example_x_dim=_X_DIM,
+    )
+    ops = {node.op_type for node in onnx.load(str(onnx_path)).graph.node}
+    assert ops.isdisjoint({"HardSwish", "Elu"})
+
+    # Large inputs spread the hidden units across the kinks (hard_silu: ±3, elu: 0).
+    combined_t = torch.tensor([4.0, -4.0, 2.0, -2.0], requires_grad=True)
+    wrapper = _BayesflowNRELogRatioWrapper(approximator, _THETA_DIM, _X_DIM).eval()
+    with torch.enable_grad():
+        y_torch = wrapper(combined_t)
+    (grad_torch,) = torch.autograd.grad(y_torch, combined_t)
+
+    combined = combined_t.detach().numpy()
+    run_func, input_name = _load_jax_runner(onnx_path, combined)
+    y_jax, grad_jax = jax.value_and_grad(lambda c: run_func({input_name: c})[0].sum())(
+        jnp.asarray(combined)
+    )
+
+    assert np.isclose(float(y_torch), float(y_jax), atol=1e-5)
+    assert np.allclose(grad_torch.numpy(), np.asarray(grad_jax), atol=1e-4)
+
+
+def test_activation_decomposition_is_scoped_to_the_export() -> None:
+    """Outside the exporter, torch must export HardSwish as it always did."""
+    from lanfactory.onnx.bayesflow import _decomposed_activations
+
+    def exported_ops() -> set[str]:
+        buffer = io.BytesIO()
+        torch.onnx.export(
+            torch.nn.Hardswish(),
+            (torch.zeros(3),),
+            buffer,
+            dynamo=False,
+            opset_version=17,
+        )
+        model = onnx.load_from_string(buffer.getvalue())
+        return {node.op_type for node in model.graph.node}
+
+    with _decomposed_activations(17):
+        assert "HardSwish" not in exported_ops()
+    assert exported_ops() == {"HardSwish"}
